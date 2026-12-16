@@ -83,6 +83,8 @@ const DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 const TESTNET_GENESIS_HASH = '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY';
 
 export function setupBackground(): void {
+    const fileSelections = new Map<number, File>();
+
     chrome.windows.onRemoved.addListener((windowId) => {
         const id = approvalWindows.get(windowId);
         if (!id) return;
@@ -95,6 +97,45 @@ export function setupBackground(): void {
     });
 
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        if (message?.type === 'wallet:file-selected' || message?.type === 'wallet:resume-file') {
+            const { windowId, file } = message;
+            if (
+                !isExtensionPage(sender) ||
+                sender.url !== chrome.runtime.getURL('popup.html') ||
+                !Number.isInteger(windowId)
+            ) {
+                sendResponse(null);
+                return;
+            }
+            if (message.type === 'wallet:resume-file') {
+                const selection = fileSelections.get(windowId);
+                fileSelections.delete(windowId);
+                sendResponse(selection ?? null);
+                return;
+            }
+            if (file instanceof File) {
+                fileSelections.set(windowId, file);
+                // Give the native chooser time to return focus. Only reopen if this popup disappeared.
+                setTimeout(async () => {
+                    if (fileSelections.get(windowId) !== file) return;
+                    const contexts = await chrome.runtime
+                        .getContexts({ contextTypes: [chrome.runtime.ContextType.POPUP] })
+                        .catch(() => null);
+                    if (fileSelections.get(windowId) !== file) return;
+                    if (!contexts || contexts.length) {
+                        fileSelections.delete(windowId);
+                        return;
+                    }
+                    void chrome.action.openPopup({ windowId }).catch(() => undefined);
+                }, 250);
+                setTimeout(() => {
+                    if (fileSelections.get(windowId) === file) fileSelections.delete(windowId);
+                }, 5000);
+            }
+            sendResponse(null);
+            return;
+        }
+
         if (message?.type === 'provider-request') {
             handleProviderRequest(message.request, sender)
                 .then(sendResponse)

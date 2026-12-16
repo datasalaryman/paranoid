@@ -20,7 +20,7 @@ import {
     createRouter,
     useNavigate,
 } from '@tanstack/react-router';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ImportFrame } from '@/extension/components/blocks/import-frame';
 import { SolanaIdentifierActions } from '@/extension/components/blocks/solana-identifier-actions';
 import { TransactionInformation } from '@/extension/components/blocks/transaction-information';
@@ -41,6 +41,7 @@ import {
 } from '@/extension/components/ui/styles';
 import { showToast, ToastNotification } from '@/extension/components/ui/toast';
 import { normalizeRpcUrl, withCustomRpcAccess } from '@/extension/custom-rpc';
+import { rememberFileSelection, takeResumedFile } from '@/extension/file-selection';
 import { keypairFromMnemonic } from '@/extension/mnemonic';
 import { errorMessage, sendMessage } from '@/extension/runtime-messaging';
 import { parseSolAmount, validateSolRecipient } from '@/extension/send-sol';
@@ -463,14 +464,24 @@ function KeypairFilePage() {
     const navigate = useNavigate();
     const [fileName, setFileName] = useState('No file selected');
     const [secretKey, setSecretKey] = useState<number[] | null>(null);
+    const selection = useRef(0);
     const importKeypair = useImportKeypair();
 
     const selectFile = async (file: File | undefined) => {
-        if (!file) return;
+        if (importKeypair.isPending) return;
+        const current = ++selection.current;
+        setSecretKey(null);
+        if (!file) {
+            setFileName('No file selected');
+            importKeypair.setLocalError('Copy one JSON file in your file manager, then paste it here.');
+            return;
+        }
         setFileName(file.name);
         importKeypair.setLocalError('');
         try {
-            const parsed: unknown = JSON.parse(await file.text());
+            const text = await file.text();
+            if (current !== selection.current) return;
+            const parsed: unknown = JSON.parse(text);
             if (
                 !Array.isArray(parsed) ||
                 parsed.length !== 64 ||
@@ -481,10 +492,22 @@ function KeypairFilePage() {
             Keypair.fromSecretKey(new Uint8Array(parsed));
             setSecretKey(parsed as number[]);
         } catch (error) {
-            setSecretKey(null);
-            importKeypair.setLocalError(errorMessage(error));
+            if (current === selection.current) importKeypair.setLocalError(errorMessage(error));
         }
     };
+
+    const loadFile = useEffectEvent(selectFile);
+    useEffect(() => {
+        const resumed = takeResumedFile();
+        if (resumed) void loadFile(resumed);
+        const paste = (event: ClipboardEvent) => {
+            event.preventDefault();
+            const files = event.clipboardData?.files;
+            void loadFile(files?.length === 1 ? files[0] : undefined);
+        };
+        document.addEventListener('paste', paste);
+        return () => document.removeEventListener('paste', paste);
+    }, []);
 
     return (
         <ImportFrame
@@ -499,7 +522,14 @@ function KeypairFilePage() {
                     className="hidden"
                     type="file"
                     accept="application/json,.json"
-                    onChange={(event) => void selectFile(event.target.files?.[0])}
+                    disabled={importKeypair.isPending}
+                    onInput={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        if (!file) return;
+                        rememberFileSelection(file);
+                        void selectFile(file);
+                        event.currentTarget.value = '';
+                    }}
                 />
             </label>
             <p className={`${panelClassName} truncate text-sm`}>{fileName}</p>

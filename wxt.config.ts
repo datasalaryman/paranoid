@@ -25,6 +25,8 @@ export default defineConfig({
             },
         },
         permissions: ['storage'],
+        // Pass File objects between the popup and worker without reading key bytes first (Chromium 148+).
+        message_serialization: 'structured_clone',
         host_permissions: [
             'http://127.0.0.1:8899/*',
             'http://localhost:8899/*',

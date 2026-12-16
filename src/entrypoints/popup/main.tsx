@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ExtensionApp } from '@/extension/app';
+import { prepareFileSelection } from '@/extension/file-selection';
 import type { VaultStatus, WalletStatus } from '@/extension/messages';
 import '@/extension/wallet.css';
 
@@ -26,6 +27,9 @@ async function renderPopup() {
                         : '/add-rpc';
         }
     }
+
+    const unlocked = !!vault && !('__error' in vault) && vault.unlocked;
+    if (await prepareFileSelection(unlocked).catch(() => false)) initialPath = '/add-keypair/file';
 
     createRoot(document.querySelector('#root')!).render(
         <StrictMode>
