@@ -2,7 +2,7 @@ import type { ImportedSource, LocalSource } from '@/extension/shared/signer';
 import type { SignerScheme, TypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export const DATABASE_NAME = 'paranoid-wallet';
-export const DATABASE_VERSION = 6;
+export const DATABASE_VERSION = 7;
 
 export const KEYPAIR_STORE = 'keypairs';
 export const ADDRESS_STORE = 'addresses';
@@ -61,18 +61,33 @@ export interface Ed25519StoredAddress extends StoredAddressBase {
     keypairName: string;
 }
 
-export interface TypedSignerStoredAddress extends StoredAddressBase {
+interface HardwareAddressBase extends StoredAddressBase {
+    type: 'hardware-unruggable';
+    /** Factory eFuse MAC reported by Unruggable V2 GET_INFO, when available. */
+    deviceMac?: string;
+    /** Board profile reported by Unruggable firmware (e.g. `dual-element-se050`, `esp32-v1`). */
+    boardProfile?: string;
+    /** Last transport used to connect this hardware wallet. */
+    transport?: 'usb' | 'ble';
+}
+
+interface TypedAddress extends StoredAddressBase {
     scheme: TypedSignerSchemeId;
-    type: TypedSignerKeyType;
     /** Canonical System Program PDA bump used to derive `address`. */
     bump: number;
     /** Encoded public key bytes for `scheme`, decoupled from the 32-byte Solana `address`. */
     publicKey: number[];
+}
+
+export type HardwareStoredAddress = HardwareAddressBase & ({ scheme: 'ed25519' } | TypedAddress);
+
+export interface TypedSignerStoredAddress extends TypedAddress {
+    type: TypedSignerKeyType;
     /** AES-GCM encrypted secret seed used to derive the typed signer keypair under `scheme`. */
     encryptedSeed: EncryptedValue;
 }
 
-export type StoredAddress = Ed25519StoredAddress | TypedSignerStoredAddress;
+export type StoredAddress = Ed25519StoredAddress | TypedSignerStoredAddress | HardwareStoredAddress;
 
 export function isLegacyKeypair(stored: StoredKeypair | LegacyStoredKeypair): stored is LegacyStoredKeypair {
     return 'secretKey' in stored;
@@ -82,12 +97,18 @@ export function isGeneratedKeypair(stored: StoredKeypair | LegacyStoredKeypair):
     return stored.type === 'generated' && 'keyPair' in stored;
 }
 
-export function isTypedSignerAddress(stored: StoredAddress): stored is TypedSignerStoredAddress {
-    return stored.scheme !== 'ed25519';
+export function isTypedSignerAddress(
+    stored: StoredAddress
+): stored is TypedSignerStoredAddress | (HardwareAddressBase & TypedAddress) {
+    return 'bump' in stored;
+}
+
+export function isHardwareAddress(stored: StoredAddress): stored is HardwareStoredAddress {
+    return 'type' in stored && stored.type === 'hardware-unruggable';
 }
 
 export function isEd25519Address(stored: StoredAddress): stored is Ed25519StoredAddress {
-    return stored.scheme === 'ed25519';
+    return stored.scheme === 'ed25519' && 'keypairName' in stored;
 }
 
 export function scopedKey(address: string, rpcId: string): string {

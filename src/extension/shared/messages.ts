@@ -21,6 +21,23 @@ export interface ProviderResponse {
     error?: string;
 }
 
+export type HardwareWalletKind = 'unruggable';
+
+export interface HardwareSigningPayload {
+    label: string;
+    messageBase64: string;
+    payloadType?: 'transaction' | 'message';
+}
+
+export interface HardwareSigningRequest {
+    kind: HardwareWalletKind;
+    scheme?: TypedSignerSchemeId;
+    address: string;
+    deviceMac?: string;
+    transport?: 'usb' | 'ble';
+    payloads: HardwareSigningPayload[];
+}
+
 export interface ApprovalDetails {
     id: string;
     origin: string;
@@ -34,6 +51,7 @@ export interface ApprovalDetails {
     transactionMessage?: string;
     requiredSignerCount?: number;
     transactions?: TransactionReview[];
+    hardwareSigner?: HardwareSigningRequest;
 }
 
 export interface TransactionReview {
@@ -93,7 +111,19 @@ export interface SolBalanceChange {
     lamports: number;
 }
 
-export type WalletType = 'generated' | 'seed-phrase' | 'keypair-file' | 'imported';
+export type WalletType =
+    | 'generated'
+    | 'seed-phrase'
+    | 'keypair-file'
+    | 'imported'
+    | 'hardware-unruggable';
+
+export interface HardwareWalletMetadata {
+    kind: HardwareWalletKind;
+    deviceMac?: string;
+    boardProfile?: string;
+    transport?: 'usb' | 'ble';
+}
 
 export interface WalletSummary {
     name: string;
@@ -104,6 +134,7 @@ export interface WalletSummary {
     type: WalletType;
     bump?: number;
     signerPublicKeyLength?: number;
+    hardware?: HardwareWalletMetadata;
 }
 
 export interface WalletStatus {

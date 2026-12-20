@@ -6,7 +6,13 @@ import { TransactionNavigation } from '@/extension/ui/components/blocks/transact
 import { WalletFrame } from '@/extension/ui/components/blocks/wallet-frame';
 import { AccountNavigation } from '@/extension/ui/components/groups/account-navigation';
 import { SignOnlyExplorerLinks } from '@/extension/ui/components/groups/sign-only-explorer-links';
-import { errorClassName, labelClassName, panelClassName, warningClassName } from '@/extension/ui/components/ui/styles';
+import {
+    errorClassName,
+    labelClassName,
+    panelClassName,
+    secondaryButtonClassName,
+    warningClassName,
+} from '@/extension/ui/components/ui/styles';
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
 import { AddRpcPage } from '@/extension/ui/pages/rpcs/add-rpc-page';
 import { useSavedTransactions, useWalletStatus } from '@/extension/ui/queries';
@@ -24,6 +30,26 @@ export function WalletPage() {
     const explorerUrl = active ? getRpcExplorerAccountTokensUrl(active.publicKey, activeRpc) : undefined;
     const typedScheme = active && isTypedSignerSchemeId(active.scheme) ? getTypedSignerScheme(active.scheme) : null;
     const isGeneratedEd25519 = Boolean(active && !typedScheme && active.type === 'generated');
+    const isUnruggableHardware = Boolean(active && active.type === 'hardware-unruggable');
+
+    const openVerifyOnDevice = () => {
+        if (!active) return;
+        const params = new URLSearchParams({ mode: 'verify', address: active.publicKey });
+        if (active.hardware?.deviceMac) params.set('deviceMac', active.hardware.deviceMac);
+        const url = chrome.runtime.getURL(`hardware.html?${params.toString()}`);
+        if (chrome.tabs?.create) {
+            void chrome.tabs.create({ url, active: true });
+            window.close();
+            return;
+        }
+        void chrome.windows.create({
+            url,
+            type: 'normal',
+            width: 480,
+            height: 660,
+            focused: true,
+        });
+    };
 
     return (
         <WalletFrame
@@ -48,6 +74,24 @@ export function WalletPage() {
                 </h1>
                 {active && <SolanaIdentifierActions value={active.publicKey} rpc={activeRpc} />}
             </div>
+            {isUnruggableHardware && (
+                <div className="my-[1em] rounded-[6px] border border-[#2f5d3e] bg-[#122017] p-[14px] text-xs leading-relaxed text-[#b9ffca]">
+                    <p className="m-0 font-semibold text-[#68f58a]">Unruggable Hardware Wallet</p>
+                    <p className="mt-1 mb-2.5 text-[#b7c8ba]">
+                        Keys stay inside your Unruggable device
+                        {active?.hardware?.boardProfile ? ` (${active.hardware.boardProfile})` : ''}
+                        {active?.hardware?.deviceMac ? ` • MAC ${active.hardware.deviceMac}` : ''}. Transactions and
+                        messages require physical button confirmation.
+                    </p>
+                    <button
+                        className={`${secondaryButtonClassName} w-full py-2 text-xs`}
+                        type="button"
+                        onClick={openVerifyOnDevice}
+                    >
+                        Verify address on device (QR)
+                    </button>
+                </div>
+            )}
             {typedScheme && (
                 <div className="my-[1em] rounded-[6px] border border-[#2f5d3e] bg-[#122017] p-[14px] text-xs leading-relaxed text-[#b9ffca]">
                     <p className="m-0 font-semibold text-[#68f58a]">
@@ -105,11 +149,13 @@ export function WalletPage() {
                 </div>
             )}
             <p className={warningClassName}>
-                {isGeneratedEd25519
-                    ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
-                    : typedScheme
-                      ? `${typedScheme.label} typed signer seeds and custom RPC URLs are encrypted at rest.`
-                      : 'Keypairs and custom RPC URLs are encrypted at rest.'}
+                {isUnruggableHardware
+                    ? 'Private keys remain on your Unruggable hardware wallet. Custom RPC URLs are encrypted at rest.'
+                    : isGeneratedEd25519
+                      ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
+                      : typedScheme
+                        ? `${typedScheme.label} typed signer seeds and custom RPC URLs are encrypted at rest.`
+                        : 'Keypairs and custom RPC URLs are encrypted at rest.'}
             </p>
         </WalletFrame>
     );

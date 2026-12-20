@@ -1,6 +1,6 @@
 import { blockhash as toBlockhash } from '@solana/kit';
 import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
-import { requestApproval } from '@/extension/background/approvals';
+import { requestApprovalWithResult } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain } from '@/extension/background/rpc';
 import {
     deserialize,
@@ -10,11 +10,18 @@ import {
     sign,
     simulateTransactionDetails,
     transactionMessageBase64,
+    transactionMessageBytes,
 } from '@/extension/background/transactions';
 import { formatSignerScheme } from '@/extension/shared/format';
-import type { WalletStatus, WalletSummary } from '@/extension/shared/messages';
+import type { HardwareSigningRequest, WalletStatus, WalletSummary } from '@/extension/shared/messages';
 import { parseSolAmount, validateSolRecipient } from '@/extension/shared/send-sol';
-import { clearSigner, getSignerAddress, type WalletSigner } from '@/extension/shared/signer';
+import {
+    attachHardwareSignatures,
+    clearSigner,
+    getSignerAddress,
+    isHardwareWalletSigner,
+    type WalletSigner,
+} from '@/extension/shared/signer';
 import { listAddresses, type StoredAccount } from '@/extension/storage/addresses';
 import { getActiveKeypair, getActiveSigner } from '@/extension/storage/keypairs';
 import { getActiveRpc, listRpcs } from '@/extension/storage/rpcs';
@@ -46,6 +53,7 @@ function toWalletSummary(stored: StoredAccount): WalletSummary {
         type: stored.type ?? 'imported',
         ...(stored.bump !== undefined ? { bump: stored.bump } : {}),
         ...(stored.signerPublicKeyLength !== undefined ? { signerPublicKeyLength: stored.signerPublicKeyLength } : {}),
+        ...(stored.hardware !== undefined ? { hardware: stored.hardware } : {}),
     };
 }
 
@@ -157,16 +165,30 @@ export async function sendSol(request: {
             ...(isTypedAccount ? [`Version: 2 (${formatSignerScheme(accountScheme)} Typed Signer)`] : []),
             `RPC: ${rpc.name}`,
         ];
-        const decision = await requestApproval(
+        const initialMessageBase64 = transactionMessageBase64(transaction);
+        const buildHardwareRequest = (messageBase64: string): HardwareSigningRequest | undefined =>
+            account.type === 'hardware-unruggable'
+                ? {
+                      kind: 'unruggable',
+                      address: publicKey,
+                      ...(isTypedAccount ? { scheme: accountScheme } : {}),
+                      ...(account.hardware?.deviceMac !== undefined ? { deviceMac: account.hardware.deviceMac } : {}),
+                      ...(account.hardware?.transport !== undefined ? { transport: account.hardware.transport } : {}),
+                      payloads: [{ label: 'Send SOL', messageBase64 }],
+                  }
+                : undefined;
+        const hardwareSigner = buildHardwareRequest(initialMessageBase64);
+        const { decision, signatures } = await requestApprovalWithResult(
             {
                 origin: chrome.runtime.getURL(''),
                 title: 'Send SOL',
                 lines: approvalLines,
                 ...details,
-                transactionMessage: transactionMessageBase64(transaction),
+                transactionMessage: initialMessageBase64,
                 transaction: true,
                 canSaveForLater: false,
                 canRefreshBlockhash: true,
+                ...(hardwareSigner ? { hardwareSigner } : {}),
             },
             async () => {
                 const refreshed = deserialize([...(await serialize(transaction))]);
@@ -174,10 +196,13 @@ export async function sendSol(request: {
                 replaceRecentBlockhash(refreshed, refreshedBlockhash);
                 const refreshedDetails = await simulateTransactionDetails(connection, refreshed);
                 replaceRecentBlockhash(transaction, refreshedBlockhash);
+                const refreshedMessageBase64 = transactionMessageBase64(refreshed);
+                const refreshedHardware = buildHardwareRequest(refreshedMessageBase64);
                 return {
                     lines: approvalLines,
                     ...refreshedDetails,
-                    transactionMessage: transactionMessageBase64(refreshed),
+                    transactionMessage: refreshedMessageBase64,
+                    ...(refreshedHardware ? { hardwareSigner: refreshedHardware } : {}),
                 };
             }
         );
@@ -200,6 +225,9 @@ export async function sendSol(request: {
         signer = await getKeypair();
         if (getSignerAddress(signer).toBase58() !== publicKey) {
             throw new Error('The active account changed before signing');
+        }
+        if (isHardwareWalletSigner(signer)) {
+            signer = await attachHardwareSignatures(signer, [transactionMessageBytes(transaction)], signatures);
         }
         await sign(transaction, signer);
         const signature = await connection.sendRawTransaction(await serialize(transaction), {

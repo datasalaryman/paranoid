@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { ErrorView } from '@/extension/ui/components/blocks/error-view';
 import { ToastNotification } from '@/extension/ui/components/ui/toast';
 import { ApprovalPage } from '@/extension/ui/pages/approval/approval-page';
+import { UnruggablePage } from '@/extension/ui/pages/hardware/unruggable-page';
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
 import { GenerateKeypairPage } from '@/extension/ui/pages/keypairs/generate-keypair-page';
 import { GenerateTypedSignerPage } from '@/extension/ui/pages/keypairs/generate-typed-signer-page';
@@ -140,6 +141,20 @@ const rpcSettingsRoute = createRoute({
     },
 });
 
+const hardwareUnruggableRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/hardware/unruggable',
+    validateSearch: (search: Record<string, unknown>) => ({
+        mode: search.mode === 'verify' ? ('verify' as const) : ('connect' as const),
+        address: typeof search.address === 'string' && search.address ? search.address : undefined,
+        deviceMac: typeof search.deviceMac === 'string' && search.deviceMac ? search.deviceMac : undefined,
+    }),
+    component: function HardwareUnruggableRoute() {
+        const { mode, address, deviceMac } = hardwareUnruggableRoute.useSearch();
+        return <UnruggablePage mode={mode} expectedAddress={address} expectedDeviceMac={deviceMac} />;
+    },
+});
+
 const approvalRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/approval',
@@ -202,6 +217,7 @@ const routeTree = rootRoute.addChildren([
     addRpcRoute,
     customRpcRoute,
     rpcSettingsRoute,
+    hardwareUnruggableRoute,
     approvalRoute,
     sendSolRoute,
     savedTransactionsRoute,

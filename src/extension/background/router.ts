@@ -21,7 +21,11 @@ import {
 } from '@/extension/background/transaction-history';
 import { getWalletStatus, sendSol } from '@/extension/background/wallet';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
-import { addTypedSignerAddressFromSeed, generateTypedSignerAddress } from '@/extension/storage/addresses';
+import {
+    addHardwareAddress,
+    addTypedSignerAddressFromSeed,
+    generateTypedSignerAddress,
+} from '@/extension/storage/addresses';
 import { addKeypair, generateKeypair, removeKeypair, renameKeypair, selectKeypair } from '@/extension/storage/keypairs';
 import { addRpc, getRpc, removeRpc, selectRpc, setRpcExplorerMainnet, updateRpc } from '@/extension/storage/rpcs';
 import { getVaultStatus, refreshVaultSession, setupVault, unlockVault } from '@/extension/storage/vault';
@@ -82,7 +86,7 @@ export function createMessageListener() {
                           ? 'approve'
                           : 'cancel';
                 return replyAsync(sendResponse, async () => {
-                    await resolvePendingApproval(message.id, decision);
+                    await resolvePendingApproval(message.id, decision, message.signatures);
                     return true;
                 });
             }
@@ -192,6 +196,41 @@ export function createMessageListener() {
                     } finally {
                         seed.fill(0);
                     }
+                });
+            }
+
+            case 'wallet:add-hardware': {
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, async () => {
+                    const address = typeof message.address === 'string' ? message.address : '';
+                    const label = typeof message.label === 'string' ? message.label : undefined;
+                    const deviceMac = typeof message.deviceMac === 'string' ? message.deviceMac : undefined;
+                    const boardProfile = typeof message.boardProfile === 'string' ? message.boardProfile : undefined;
+                    const transport =
+                        message.transport === 'usb' || message.transport === 'ble' ? message.transport : undefined;
+                    const stored = await addHardwareAddress({
+                        address,
+                        scheme: message.scheme,
+                        signerPublicKey: message.signerPublicKey,
+                        label,
+                        deviceMac,
+                        boardProfile,
+                        transport,
+                    });
+                    return {
+                        name: stored.name,
+                        label: stored.label ?? stored.name,
+                        address: stored.address,
+                        publicKey: stored.address,
+                        scheme: stored.scheme,
+                        type: stored.type,
+                        hardware: {
+                            kind: 'unruggable',
+                            ...(stored.deviceMac !== undefined ? { deviceMac: stored.deviceMac } : {}),
+                            ...(stored.boardProfile !== undefined ? { boardProfile: stored.boardProfile } : {}),
+                            ...(stored.transport !== undefined ? { transport: stored.transport } : {}),
+                        },
+                    };
                 });
             }
 
@@ -349,6 +388,16 @@ function isApprovalPage(sender: chrome.runtime.MessageSender): boolean {
     );
 }
 
+function isHardwarePage(sender: chrome.runtime.MessageSender): boolean {
+    return (
+        sender.id === chrome.runtime.id &&
+        sender.url?.split(/[?#]/)[0] === chrome.runtime.getURL('hardware.html')
+    );
+}
+
 function isExtensionPage(sender: chrome.runtime.MessageSender): boolean {
-    return sender.id === chrome.runtime.id && !sender.tab && Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
+    return (
+        (sender.id === chrome.runtime.id && !sender.tab && Boolean(sender.url?.startsWith(chrome.runtime.getURL('')))) ||
+        isHardwarePage(sender)
+    );
 }
