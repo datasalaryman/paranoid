@@ -68,8 +68,8 @@ export function mergeTransactionHistory(
 export function toTransactionHistoryItem(transaction: ConfirmedSignatureInfo): TransactionHistoryItem {
     return {
         signature: transaction.signature,
-        slot: transaction.slot,
-        blockTime: transaction.blockTime ?? null,
+        slot: Number(transaction.slot),
+        blockTime: transaction.blockTime != null ? Number(transaction.blockTime) : null,
         confirmationStatus: transaction.confirmationStatus,
         memo: transaction.memo,
         failed: transaction.err !== null,

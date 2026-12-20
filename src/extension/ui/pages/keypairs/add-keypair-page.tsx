@@ -16,7 +16,8 @@ export function AddKeypairPage() {
             <BackButton fallback="/wallet" />
             <h1 className="mt-3 mb-3 text-2xl leading-[1.15] font-bold">Add Keypair</h1>
             <p className="mb-5 text-sm leading-normal text-[#b7c8ba]">
-                Generate a new Ed25519 keypair in this browser, or create one in your terminal and import it here.
+                Generate a new Ed25519 keypair or v2 typed transaction signer in this browser, or import an existing
+                keypair.
             </p>
             <code className={`${panelClassName} block [overflow-wrap:anywhere] text-[#68f58a]`}>
                 solana-keygen new -o ./&lt;your custom filename&gt;.json
@@ -25,6 +26,12 @@ export function AddKeypairPage() {
             <div className="mt-6 grid gap-2.5">
                 <button className={buttonClassName} onClick={() => navigate({ to: '/add-keypair/generate' })}>
                     Generate Ed25519 keypair
+                </button>
+                <button
+                    className={secondaryButtonClassName}
+                    onClick={() => navigate({ to: '/add-keypair/typed-signer' })}
+                >
+                    Generate typed signer (Post-Quantum)
                 </button>
                 <button
                     className={secondaryButtonClassName}

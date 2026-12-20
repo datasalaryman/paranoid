@@ -13,6 +13,7 @@ test('custom RPCs default to mainnet while recognized networks and built-in loca
             ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'solana:mainnet'],
             ['EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', 'solana:devnet'],
             ['4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY', 'solana:testnet'],
+            ['wnK3YuJPu95kQmNkCsSNZVphQBANPDxqXVrwBQndFWk', 'solana:edgenet'],
         ] as const) {
             genesis.mockResolvedValue(hash);
             expect(await resolveRpcChain('https://rpc.example')).toBe(chain);
@@ -21,6 +22,7 @@ test('custom RPCs default to mainnet while recognized networks and built-in loca
         expect(await resolveRpcChain('https://fork.example')).toBe('solana:mainnet');
         expect(await resolveRpcChain('http://127.0.0.1:8899', 'custom')).toBe('solana:mainnet');
         expect(await resolveRpcChain('http://127.0.0.1:8899', 'localnet')).toBe('solana:localnet');
+        expect(await resolveRpcChain('https://edgenet.solana.com', 'edgenet')).toBe('solana:edgenet');
         genesis.mockRejectedValueOnce(new Error('RPC unavailable'));
         await expect(resolveRpcChain('https://rpc.example')).rejects.toThrow('RPC unavailable');
     } finally {
@@ -92,6 +94,15 @@ test('existing encrypted custom RPCs use mainnet without losing their URLs, IDs,
             expect((await getRpc(custom.id)).chain).toBe(chain);
             expect((await getActiveRpc())?.chain).toBe(chain);
         }
+        await selectRpc('edgenet');
+        const edgenet = await getActiveRpc();
+        expect(edgenet).toMatchObject({
+            id: 'edgenet',
+            name: 'Edgenet',
+            kind: 'edgenet',
+            chain: 'solana:edgenet',
+            url: 'https://edgenet.solana.com',
+        });
         await selectRpc('localnet');
         const localnet = await getActiveRpc();
         expect(localnet).toMatchObject({ kind: 'localnet', chain: 'solana:localnet' });

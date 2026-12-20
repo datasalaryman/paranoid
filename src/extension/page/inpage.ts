@@ -1,10 +1,17 @@
-import { PublicKey, Transaction, VersionedTransaction, type SendOptions } from '@solana/web3.js';
+import { PublicKey, Transaction, TransactionV2, VersionedTransaction, type SendOptions } from '@solana/web3.js';
 import type { ProviderMethod, ProviderRequest, ProviderResponse } from '@/extension/shared/messages';
 import { initialize } from '@/lib/index';
 import type { SolanaChain } from '@/lib/solana';
-import type { Event, ParanoidProvider } from '@/lib/window';
+import type { Event, ParanoidProvider, ParanoidTransaction } from '@/lib/window';
 
 type Listener = (...args: unknown[]) => unknown;
+
+function isTransactionV2Like(transaction: ParanoidTransaction): transaction is TransactionV2 {
+    return (
+        transaction instanceof TransactionV2 ||
+        (!('version' in transaction) && 'sizeLimit' in transaction && 'serializeMessage' in transaction)
+    );
+}
 
 class ExtensionProvider implements ParanoidProvider {
     publicKey: PublicKey | null = null;
@@ -56,7 +63,7 @@ class ExtensionProvider implements ParanoidProvider {
         this.#emit('disconnect');
     }
 
-    async signAndSendTransaction<T extends Transaction | VersionedTransaction>(
+    async signAndSendTransaction<T extends ParanoidTransaction>(
         transaction: T,
         options?: SendOptions,
         chain?: SolanaChain
@@ -68,28 +75,24 @@ class ExtensionProvider implements ParanoidProvider {
         });
     }
 
-    async signTransaction<T extends Transaction | VersionedTransaction>(
-        transaction: T,
-        chain?: SolanaChain
-    ): Promise<T> {
+    async signTransaction<T extends ParanoidTransaction>(transaction: T, chain?: SolanaChain): Promise<T> {
         const bytes = await this.#request<number[]>('signTransaction', {
             transaction: Array.from(await serializeUnsigned(transaction)),
             chain,
         });
-        return deserializeLike(transaction, bytes) as T;
+        return (await deserializeLike(transaction, bytes)) as T;
     }
 
-    async signAllTransactions<T extends Transaction | VersionedTransaction>(
-        transactions: T[],
-        chain?: SolanaChain
-    ): Promise<T[]> {
+    async signAllTransactions<T extends ParanoidTransaction>(transactions: T[], chain?: SolanaChain): Promise<T[]> {
         const bytes = await this.#request<number[][]>('signAllTransactions', {
             transactions: await Promise.all(
                 transactions.map(async (transaction) => Array.from(await serializeUnsigned(transaction)))
             ),
             chain,
         });
-        return bytes.map((serialized, index) => deserializeLike(transactions[index]!, serialized) as T);
+        return Promise.all(
+            bytes.map(async (serialized, index) => (await deserializeLike(transactions[index]!, serialized)) as T)
+        );
     }
 
     async signMessage(message: Uint8Array): Promise<{ signature: Uint8Array }> {
@@ -98,10 +101,12 @@ class ExtensionProvider implements ParanoidProvider {
     }
 }
 
-function deserializeLike(original: Transaction | VersionedTransaction, bytes: number[]) {
+async function deserializeLike(original: ParanoidTransaction, bytes: number[]) {
     const serialized = new Uint8Array(bytes);
-    // Rehydrate with the caller's SDK. Returning our web3.js 1.x view to a 3.x
-    // dapp leaves it with read-only V1 message methods after signing.
+    if (isTransactionV2Like(original)) {
+        const TransactionV2Class = original.constructor as typeof TransactionV2;
+        return TransactionV2Class.from(serialized, { sizeLimit: original.sizeLimit });
+    }
     if ('version' in original) {
         const TransactionClass = original.constructor as typeof VersionedTransaction;
         return TransactionClass.deserialize(serialized);
@@ -110,11 +115,14 @@ function deserializeLike(original: Transaction | VersionedTransaction, bytes: nu
     return TransactionClass.from(serialized);
 }
 
-async function serializeUnsigned(transaction: Transaction | VersionedTransaction): Promise<Uint8Array> {
-    // web3.js 3.x makes legacy serialization asynchronous; await both SDK generations.
-    return 'version' in transaction
-        ? transaction.serialize()
-        : transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+async function serializeUnsigned(transaction: ParanoidTransaction): Promise<Uint8Array> {
+    if (isTransactionV2Like(transaction)) {
+        return transaction.serialize({ requireAllSignatures: false });
+    }
+    if ('version' in transaction) {
+        return transaction.serialize();
+    }
+    return new Uint8Array(await transaction.serialize({ requireAllSignatures: false, verifySignatures: false }));
 }
 
 export function setupInpage(): void {

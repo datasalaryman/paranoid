@@ -1,6 +1,6 @@
 import { PublicKey } from '@solana/web3.js';
 
-export function validateSolRecipient(value: unknown): PublicKey {
+export function validateSolRecipient(value: unknown, options?: { allowOffCurve?: boolean }): PublicKey {
     if (typeof value !== 'string') throw new Error('Enter a valid Solana address.');
     let address: PublicKey;
     try {
@@ -10,7 +10,9 @@ export function validateSolRecipient(value: unknown): PublicKey {
     } catch {
         throw new Error('Enter a valid Solana address.');
     }
-    if (!PublicKey.isOnCurve(address.toBytes())) throw new Error('The Solana address must be on curve.');
+    if (!options?.allowOffCurve && !PublicKey.isOnCurve(address.toBytes())) {
+        throw new Error('The Solana address must be on curve.');
+    }
     return address;
 }
 

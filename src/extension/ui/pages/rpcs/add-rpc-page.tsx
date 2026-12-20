@@ -37,6 +37,13 @@ export function AddRpcPage() {
                 <button
                     className={buttonClassName}
                     disabled={selectRpc.isPending}
+                    onClick={() => selectRpc.mutate('edgenet')}
+                >
+                    Use Edgenet
+                </button>
+                <button
+                    className={buttonClassName}
+                    disabled={selectRpc.isPending}
                     onClick={() => selectRpc.mutate('devnet')}
                 >
                     Use Devnet

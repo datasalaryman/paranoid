@@ -1,23 +1,27 @@
-import { Keypair } from '@solana/web3.js';
+import { parseKeypairFile } from '@/extension/shared/keypair-file';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
 import { ImportFrame } from '@/extension/ui/components/blocks/import-frame';
 import { buttonClassName, panelClassName, secondaryButtonClassName } from '@/extension/ui/components/ui/styles';
 import { rememberFileSelection, takeResumedFile } from '@/extension/ui/file-selection';
-import { getWalletStatus, nextWalletPath, useImportKeypair } from '@/extension/ui/queries';
+import { getWalletStatus, nextWalletPath, useImportKeypair, useImportTypedSigner } from '@/extension/ui/queries';
 
 export function KeypairFilePage() {
     const navigate = useNavigate();
     const [fileName, setFileName] = useState('No file selected');
-    const [secretKey, setSecretKey] = useState<number[] | null>(null);
+    const [key, setKey] = useState<Awaited<ReturnType<typeof parseKeypairFile>> | null>(null);
     const selection = useRef(0);
     const importKeypair = useImportKeypair();
+    const importTyped = useImportTypedSigner();
+    const isPending = importKeypair.isPending || importTyped.isPending;
 
     const selectFile = async (file: File | undefined) => {
-        if (importKeypair.isPending) return;
+        if (isPending) return;
         const current = ++selection.current;
-        setSecretKey(null);
+        setKey(null);
+        importKeypair.reset();
+        importTyped.reset();
         if (!file) {
             setFileName('No file selected');
             importKeypair.setLocalError('Copy one JSON file in your file manager, then paste it here.');
@@ -26,18 +30,8 @@ export function KeypairFilePage() {
         setFileName(file.name);
         importKeypair.setLocalError('');
         try {
-            const text = await file.text();
-            if (current !== selection.current) return;
-            const parsed: unknown = JSON.parse(text);
-            if (
-                !Array.isArray(parsed) ||
-                parsed.length !== 64 ||
-                parsed.some((value) => !Number.isInteger(value) || value < 0 || value > 255)
-            ) {
-                throw new Error('Select a Solana keypair JSON file containing 64 bytes.');
-            }
-            Keypair.fromSecretKey(new Uint8Array(parsed));
-            setSecretKey(parsed as number[]);
+            const parsed = await parseKeypairFile(await file.text());
+            if (current === selection.current) setKey(parsed);
         } catch (error) {
             if (current === selection.current) importKeypair.setLocalError(errorMessage(error));
         }
@@ -59,17 +53,19 @@ export function KeypairFilePage() {
     return (
         <ImportFrame
             title="Select keypair file"
-            error={importKeypair.error}
+            error={importKeypair.error || importTyped.error}
             onBack={() => navigate({ to: '/add-keypair' })}
         >
-            <p className="mb-4 text-sm leading-normal text-[#b7c8ba]">Choose the JSON file created by solana-keygen.</p>
+            <p className="mb-4 text-sm leading-normal text-[#b7c8ba]">
+                Choose a Solana CLI keypair or a typed signer JSON file containing a scheme and seed.
+            </p>
             <label className={`${secondaryButtonClassName} block text-center`}>
                 Choose .json file
                 <input
                     className="hidden"
                     type="file"
                     accept="application/json,.json"
-                    disabled={importKeypair.isPending}
+                    disabled={isPending}
                     onInput={(event) => {
                         const file = event.currentTarget.files?.[0];
                         if (!file) return;
@@ -82,16 +78,13 @@ export function KeypairFilePage() {
             <p className={`${panelClassName} truncate text-sm`}>{fileName}</p>
             <button
                 className={`${buttonClassName} mt-4 w-full`}
-                disabled={!secretKey || importKeypair.isPending}
-                onClick={() =>
-                    secretKey &&
-                    importKeypair.mutate(
-                        { secretKey, keypairType: 'keypair-file' },
-                        {
-                            onSuccess: async () => navigate({ to: nextWalletPath(await getWalletStatus()) }),
-                        }
-                    )
-                }
+                disabled={!key || isPending}
+                onClick={() => {
+                    if (!key) return;
+                    const onSuccess = async () => navigate({ to: nextWalletPath(await getWalletStatus()) });
+                    if ('scheme' in key) importTyped.mutate({ ...key, keypairType: 'keypair-file' }, { onSuccess });
+                    else importKeypair.mutate({ ...key, keypairType: 'keypair-file' }, { onSuccess });
+                }}
             >
                 Import keypair
             </button>

@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { SavedTransactionSummary, WalletStatus, WalletType } from '@/extension/shared/messages';
+import type {
+    SavedTransactionSummary,
+    SignerScheme,
+    TypedSignerSchemeId,
+    WalletStatus,
+    WalletType,
+} from '@/extension/shared/messages';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 
 export function getWalletStatus(): Promise<WalletStatus> {
@@ -54,11 +60,72 @@ export function useImportKeypair() {
     };
 }
 
+export function useImportTypedSigner() {
+    const queryClient = useQueryClient();
+    const [localError, setLocalError] = useState('');
+    const mutation = useMutation({
+        mutationFn: ({
+            scheme,
+            seed,
+            keypairType = 'seed-phrase',
+        }: {
+            scheme: TypedSignerSchemeId;
+            seed: number[];
+            keypairType?: 'seed-phrase' | 'keypair-file';
+        }) =>
+            sendMessage<{
+                name: string;
+                address: string;
+                publicKey: string;
+                scheme: SignerScheme;
+                type: WalletType;
+                bump: number;
+                signerPublicKeyLength: number;
+            }>({
+                type: 'wallet:import-typed-signer',
+                scheme,
+                seed,
+                keypairType,
+            }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['wallet-status'] });
+        },
+    });
+    return {
+        ...mutation,
+        error: localError || (mutation.isError ? errorMessage(mutation.error) : ''),
+        setLocalError,
+    };
+}
+
 export function useGenerateKeypair() {
     const queryClient = useQueryClient();
     const mutation = useMutation({
         mutationFn: () =>
             sendMessage<{ name: string; publicKey: string; type: 'generated' }>({ type: 'wallet:generate' }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['wallet-status'] });
+        },
+    });
+    return {
+        ...mutation,
+        error: mutation.isError ? errorMessage(mutation.error) : '',
+    };
+}
+
+export function useGenerateTypedSigner() {
+    const queryClient = useQueryClient();
+    const mutation = useMutation({
+        mutationFn: (scheme: TypedSignerSchemeId) =>
+            sendMessage<{
+                name: string;
+                address: string;
+                publicKey: string;
+                scheme: TypedSignerSchemeId;
+                type: 'generated';
+                bump: number;
+                signerPublicKeyLength: number;
+            }>({ type: 'wallet:generate-typed-signer', scheme }),
         onSuccess: async () => {
             await queryClient.invalidateQueries({ queryKey: ['wallet-status'] });
         },

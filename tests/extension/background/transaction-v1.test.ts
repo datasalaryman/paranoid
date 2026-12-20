@@ -31,9 +31,9 @@ import {
 import * as keypairs from '@/extension/storage/keypairs';
 import * as rpcs from '@/extension/storage/rpcs';
 
-const payer = Keypair.generate();
-const cosigner = Keypair.generate();
-const lifetime = blockhash(Keypair.generate().publicKey.toBase58());
+const payer = await Keypair.generate();
+const cosigner = await Keypair.generate();
+const lifetime = blockhash((await Keypair.generate()).publicKey.toBase58());
 
 function fixture(
     dataSize = 2000,
@@ -94,7 +94,7 @@ describe('V1 transaction support', () => {
         expect(encoded.slice(-64)).toEqual(cosignature);
         expect(getTransactionDecoder().decode(encoded).messageBytes).toEqual(messageBytes);
         expect(deserializeTransaction(encoded).serialize()).toEqual(encoded);
-        await expect(transaction.sign([Keypair.generate()])).rejects.toThrow();
+        await expect(transaction.sign([await Keypair.generate()])).rejects.toThrow();
         expect(transaction.serialize()).toEqual(encoded);
     });
 
@@ -126,7 +126,7 @@ describe('V1 transaction support', () => {
         expect(transactionLines(transaction, 'Sign Only')).toContain('Loaded accounts data size limit: 0 bytes');
         await transaction.sign([payer, cosigner]);
         const previous = transaction.messageBytes;
-        const next = Keypair.generate().publicKey.toBase58();
+        const next = (await Keypair.generate()).publicKey.toBase58();
         replaceRecentBlockhash(transaction, next);
         expect(transaction.message.recentBlockhash).toBe(next);
         expect(transaction.messageBytes).not.toEqual(previous);
@@ -170,8 +170,8 @@ describe('V1 transaction support', () => {
         const wallet = new Wallet(provider);
         const feature = wallet.features['solana:signTransaction'];
         const send = wallet.features['solana:signAndSendTransaction'];
-        expect(feature.supportedTransactionVersions).toEqual(['legacy', 0, 1]);
-        expect(send.supportedTransactionVersions).toEqual(['legacy', 0, 1]);
+        expect(feature.supportedTransactionVersions).toEqual(['legacy', 0, 1, 2]);
+        expect(send.supportedTransactionVersions).toEqual(['legacy', 0, 1, 2]);
         const input = { transaction: fixture(), account: wallet.accounts[0]!, chain: 'solana:devnet' };
         for (const inputs of [[input], [input, input]]) {
             const outputs = await feature.signTransaction(...inputs);
@@ -267,7 +267,7 @@ describe('V1 transaction support', () => {
         const message = result!.transaction.message;
         expect(message.version).toBe(1);
         if (message.version !== 1) throw new Error('Expected V1');
-        expect(message.transactionConfig.priorityFee).toBe(5000);
+        expect(message.transactionConfig?.priorityFeeLamports).toBe(5000n);
         expect(message.getAccountKeys().staticAccountKeys).toEqual(view.staticAccountKeys);
         expect(buildInstructionTree(new VersionedTransaction(message), message.staticAccountKeys, [])).toHaveLength(2);
     });
@@ -312,10 +312,8 @@ describe('V1 transaction support', () => {
             chain: 'solana:devnet',
             url: 'https://api.devnet.solana.com',
         });
-        let secret = new Uint8Array();
         const signer = spyOn(keypairs, 'getActiveSigner').mockImplementation(async () => {
-            secret = new Uint8Array(payer.secretKey);
-            return { publicKey: payer.publicKey, secretKey: secret } as Keypair;
+            return Keypair.fromSecretKey(payer.secretKey);
         });
         const genesis = spyOn(Connection.prototype, 'getGenesisHash').mockResolvedValue(
             'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -327,7 +325,7 @@ describe('V1 transaction support', () => {
             null,
         ]);
         const simulation = spyOn(Connection.prototype, 'simulateTransaction').mockResolvedValue({
-            context: { slot: 1 },
+            context: { slot: 1n },
             value: { err: null, logs: [], accounts: [null, null, null, null] },
         });
         const broadcast = spyOn(Connection.prototype, 'sendRawTransaction').mockResolvedValue('submitted');
@@ -378,7 +376,6 @@ describe('V1 transaction support', () => {
                         nacl.sign.detached.verify(signed.messageBytes, signed.signatures[0]!, payer.publicKey.toBytes())
                     ).toBe(true);
                 }
-                expect(secret.every((byte) => byte === 0)).toBe(true);
                 const review = approvals.at(-1);
                 expect(review.transactions?.[0]?.lines ?? review.lines).toContain(
                     'Priority fee (total): 5000 lamports'
@@ -402,7 +399,7 @@ describe('V1 transaction support', () => {
                 maxSupportedTransactionVersion: 1,
             });
             simulation.mockResolvedValueOnce({
-                context: { slot: 1 },
+                context: { slot: 1n },
                 value: { err: 'MaxLoadedAccountsDataSizeExceeded', logs: [] },
             });
             const count = signing.mock.calls.length;

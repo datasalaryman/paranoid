@@ -29,11 +29,11 @@ import * as keypairs from '@/extension/storage/keypairs';
 import * as rpcs from '@/extension/storage/rpcs';
 import { listSavedTransactions } from '@/extension/storage/saved-transactions';
 
-const payer = Keypair.generate();
-const cosigner = Keypair.generate();
-const recentBlockhash = Keypair.generate().publicKey.toBase58();
-const nextBlockhash = Keypair.generate().publicKey.toBase58();
-const program = Keypair.generate().publicKey;
+const payer = await Keypair.generate();
+const cosigner = await Keypair.generate();
+const recentBlockhash = blockhash((await Keypair.generate()).publicKey.toBase58());
+const nextBlockhash = blockhash((await Keypair.generate()).publicKey.toBase58());
+const program = (await Keypair.generate()).publicKey;
 const rpc: rpcs.ActiveRpc = {
     id: 'devnet',
     name: 'Devnet',
@@ -43,9 +43,11 @@ const rpc: rpcs.ActiveRpc = {
 };
 const account = {
     name: 'payer',
+    address: payer.publicKey.toBase58(),
     publicKey: payer.publicKey.toBase58(),
+    scheme: 'ed25519' as const,
+    type: 'imported' as const,
     createdAt: 0,
-    encryptedSecretKey: { iv: [], ciphertext: [] },
 };
 
 function fixture(version: 0 | 1, requireCosigner = false): Uint8Array {
@@ -175,9 +177,7 @@ describe('V0/V1 saved-transaction workflow parity', () => {
         activeRpc = spyOn(rpcs, 'getActiveRpc').mockResolvedValue(rpc);
         activeAccount = spyOn(keypairs, 'getActiveKeypair').mockResolvedValue(account);
         const signer = spyOn(keypairs, 'getActiveSigner').mockImplementation(async () => {
-            const secretKey = new Uint8Array(payer.secretKey);
-            secrets.push(secretKey);
-            return { publicKey: payer.publicKey, secretKey } as Keypair;
+            return Keypair.fromSecretKey(payer.secretKey);
         });
         genesis = spyOn(Connection.prototype, 'getGenesisHash').mockResolvedValue(
             'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -187,7 +187,7 @@ describe('V0/V1 saved-transaction workflow parity', () => {
         );
         simulation = spyOn(Connection.prototype, 'simulateTransaction').mockImplementation(
             async (_transaction, config) => ({
-                context: { slot: 1 },
+                context: { slot: 1n },
                 value: {
                     err: null,
                     logs: [],
@@ -196,12 +196,12 @@ describe('V0/V1 saved-transaction workflow parity', () => {
             })
         );
         validity = spyOn(Connection.prototype, 'isBlockhashValid').mockResolvedValue({
-            context: { slot: 1 },
+            context: { slot: 1n },
             value: true,
         });
         const latest = spyOn(Connection.prototype, 'getLatestBlockhash').mockResolvedValue({
             blockhash: nextBlockhash,
-            lastValidBlockHeight: 200,
+            lastValidBlockHeight: 200n,
         });
         broadcast = spyOn(Connection.prototype, 'sendRawTransaction').mockImplementation(async function () {
             submittedUrls.push(this.rpcEndpoint);
@@ -209,8 +209,8 @@ describe('V0/V1 saved-transaction workflow parity', () => {
         });
         const signV0 = VersionedTransaction.prototype.sign;
         const signV1 = V1Transaction.prototype.sign;
-        const signingV0 = spyOn(VersionedTransaction.prototype, 'sign').mockImplementation(function (signers) {
-            signV0.call(this, signers);
+        const signingV0 = spyOn(VersionedTransaction.prototype, 'sign').mockImplementation(async function (signers) {
+            await signV0.call(this, signers);
             signed.push(this);
         });
         const signingV1 = spyOn(V1Transaction.prototype, 'sign').mockImplementation(async function (signers) {
@@ -260,7 +260,8 @@ describe('V0/V1 saved-transaction workflow parity', () => {
                 activeRpc.mockResolvedValue({ ...rpc, id: 'other-rpc' });
                 expect(await action('list')).toEqual([]);
                 activeRpc.mockResolvedValue(rpc);
-                activeAccount.mockResolvedValue({ ...account, publicKey: Keypair.generate().publicKey.toBase58() });
+                const otherAddress = (await Keypair.generate()).publicKey.toBase58();
+                activeAccount.mockResolvedValue({ ...account, address: otherAddress, publicKey: otherAddress });
                 expect(await action('list')).toEqual([]);
                 activeAccount.mockResolvedValue(account);
 
@@ -280,7 +281,7 @@ describe('V0/V1 saved-transaction workflow parity', () => {
                 expect(await action('set-pinned', stored.id, { pinned: true })).toBe(true);
                 expect((await action('list'))[0]).toMatchObject({ id: stored.id, pinned: true });
 
-                validity.mockResolvedValue({ context: { slot: 1 }, value: false });
+                validity.mockResolvedValue({ context: { slot: 1n }, value: false });
                 const before = simulation.mock.calls.length;
                 expect((await action('get', stored.id)).expiredBlockhash).toBe(true);
                 expect(simulation.mock.calls.length).toBe(before);
@@ -299,7 +300,7 @@ describe('V0/V1 saved-transaction workflow parity', () => {
                 expect(refreshed.pinned).toBe(true);
                 if (version === 1)
                     expect((refreshedTransaction as V1Transaction).config).toEqual((original as V1Transaction).config);
-                validity.mockResolvedValue({ context: { slot: 1 }, value: true });
+                validity.mockResolvedValue({ context: { slot: 1n }, value: true });
                 const refreshedReview = await action('get', stored.id);
                 expect(refreshedReview.transactionMessage).toBe(transactionMessageBase64(refreshedTransaction));
                 expect(refreshedReview.transactionMessage).not.toBe(review.transactionMessage);
@@ -464,7 +465,7 @@ describe('V0/V1 saved-transaction workflow parity', () => {
             await provider('signTransaction', { transaction: [...fixture(version)] });
             const stored = (await listSavedTransactions(account.publicKey, rpc.id))[0]!;
             simulation.mockResolvedValueOnce({
-                context: { slot: 1 },
+                context: { slot: 1n },
                 value: { err: 'MaxLoadedAccountsDataSizeExceeded', logs: [] },
             });
             expect((await action('sign', stored.id)).__error).toContain('Simulation failed');

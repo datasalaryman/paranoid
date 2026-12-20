@@ -32,9 +32,9 @@ import { setupInpage } from '@/extension/page/inpage';
 import * as keypairs from '@/extension/storage/keypairs';
 import * as rpcs from '@/extension/storage/rpcs';
 
-const payer = Keypair.generate();
-const cosigner = Keypair.generate();
-const lifetime = Keypair.generate().publicKey.toBase58();
+const payer = await Keypair.generate();
+const cosigner = await Keypair.generate();
+const lifetime = blockhash((await Keypair.generate()).publicKey.toBase58());
 
 // A caller-owned V1 class with writable message methods, as in web3.js 3.x.
 // These methods must remain available after crossing the extension boundary.
@@ -190,12 +190,8 @@ describe('inpage → content → background → app batch interoperability', () 
             chain: null,
             url: '',
         });
-        const signer = spyOn(keypairs, 'getActiveSigner').mockImplementation(
-            async () =>
-                ({
-                    publicKey: payer.publicKey,
-                    secretKey: new Uint8Array(payer.secretKey),
-                }) as Keypair
+        const signer = spyOn(keypairs, 'getActiveSigner').mockImplementation(async () =>
+            Keypair.fromSecretKey(payer.secretKey)
         );
         spies = [rpc, signer];
         setupBackground();
@@ -244,14 +240,14 @@ describe('inpage → content → background → app batch interoperability', () 
         )) as unknown as AsyncAppTransaction[];
         for (const [index, output] of outputs.entries()) {
             expect(output).toBeInstanceOf(AsyncAppTransaction);
-            expect(output.transaction.verifySignatures()).toBe(true);
+            expect(await output.transaction.verifySignatures()).toBe(true);
             expect(output.transaction.serializeMessage()).toEqual(inputs[index]!.transaction.serializeMessage());
         }
         const output = (await page.paranoid.signTransaction(
             makeTransaction() as unknown as Transaction
         )) as unknown as AsyncAppTransaction;
         expect(output).toBeInstanceOf(AsyncAppTransaction);
-        expect(output.transaction.verifySignatures()).toBe(true);
+        expect(await output.transaction.verifySignatures()).toBe(true);
     });
 
     test('Wallet Standard mixed V0/V1 batches return valid wire bytes through the complete bridge', async () => {

@@ -1,5 +1,8 @@
 import type { ConfirmedSignatureInfo } from '@solana/web3.js';
 import type { SolanaChain } from '@/lib/solana';
+import type { SignerScheme, TypedSignerSchemeId } from '@/lib/typed-signer-schemes';
+
+export type { SignerScheme, TypedSignerSchemeId };
 
 export type ProviderMethod =
     'connect' | 'disconnect' | 'signAndSendTransaction' | 'signTransaction' | 'signAllTransactions' | 'signMessage';
@@ -95,8 +98,12 @@ export type WalletType = 'generated' | 'seed-phrase' | 'keypair-file' | 'importe
 export interface WalletSummary {
     name: string;
     label: string;
+    address?: string;
     publicKey: string;
+    scheme?: SignerScheme;
     type: WalletType;
+    bump?: number;
+    signerPublicKeyLength?: number;
 }
 
 export interface WalletStatus {
@@ -110,7 +117,7 @@ export interface WalletStatus {
 export interface RpcSummary {
     id: string;
     name: string;
-    kind: 'localnet' | 'devnet' | 'testnet' | 'custom' | 'sign-only';
+    kind: 'localnet' | 'edgenet' | 'devnet' | 'testnet' | 'custom' | 'sign-only';
     chain: SolanaChain | null;
     explorerMainnet?: boolean;
 }

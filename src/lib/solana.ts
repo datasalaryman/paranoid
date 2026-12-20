@@ -2,7 +2,9 @@
 
 import type { IdentifierString } from '@wallet-standard/base';
 import { Transaction, VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { V1Transaction } from './transaction-v1';
+import { V2Transaction } from './transaction-v2';
 
 /** Solana Mainnet (beta) cluster, e.g. https://api.mainnet-beta.solana.com */
 export const SOLANA_MAINNET_CHAIN = 'solana:mainnet';
@@ -13,6 +15,9 @@ export const SOLANA_DEVNET_CHAIN = 'solana:devnet';
 /** Solana Testnet cluster, e.g. https://api.testnet.solana.com */
 export const SOLANA_TESTNET_CHAIN = 'solana:testnet';
 
+/** Solana Edgenet cluster, e.g. https://edgenet.solana.com */
+export const SOLANA_EDGENET_CHAIN = 'solana:edgenet';
+
 /** Solana Localnet cluster, e.g. http://localhost:8899 */
 export const SOLANA_LOCALNET_CHAIN = 'solana:localnet';
 
@@ -21,6 +26,7 @@ export const SOLANA_CHAINS = [
     SOLANA_MAINNET_CHAIN,
     SOLANA_DEVNET_CHAIN,
     SOLANA_TESTNET_CHAIN,
+    SOLANA_EDGENET_CHAIN,
     SOLANA_LOCALNET_CHAIN,
 ] as const;
 
@@ -79,7 +85,23 @@ export function isVersionedTransaction(
     return 'version' in transaction;
 }
 
+export function isV2TransactionId(value: string): boolean {
+    return /^[0-9a-f]{64}$/.test(value);
+}
+
+export function decodeSignatureOrTransactionId(value: string, isV2 = false): Uint8Array {
+    if (isV2 && isV2TransactionId(value)) {
+        const bytes = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) {
+            bytes[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
+        }
+        return bytes;
+    }
+    return bs58.decode(value);
+}
+
 export function deserializeTransaction(transaction: Uint8Array): Transaction | VersionedTransaction {
+    if (transaction[0] === 0x82) return new V2Transaction(transaction);
     if (transaction[0] === 0x81) return new V1Transaction(transaction);
     try {
         return VersionedTransaction.deserialize(transaction);
