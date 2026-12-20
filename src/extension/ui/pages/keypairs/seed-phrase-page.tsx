@@ -19,9 +19,12 @@ export function SeedPhrasePage() {
             importKeypair.setLocalError('Enter a valid 12 or 24 word seed phrase.');
             return;
         }
-        importKeypair.mutate(Array.from(keypairFromMnemonic(normalized).secretKey), {
-            onSuccess: async () => navigate({ to: nextWalletPath(await getWalletStatus()) }),
-        });
+        importKeypair.mutate(
+            { secretKey: Array.from(keypairFromMnemonic(normalized).secretKey), keypairType: 'seed-phrase' },
+            {
+                onSuccess: async () => navigate({ to: nextWalletPath(await getWalletStatus()) }),
+            }
+        );
     };
 
     return (

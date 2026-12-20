@@ -90,10 +90,13 @@ export interface SolBalanceChange {
     lamports: number;
 }
 
+export type WalletType = 'generated' | 'seed-phrase' | 'keypair-file' | 'imported';
+
 export interface WalletSummary {
     name: string;
     label: string;
     publicKey: string;
+    type: WalletType;
 }
 
 export interface WalletStatus {

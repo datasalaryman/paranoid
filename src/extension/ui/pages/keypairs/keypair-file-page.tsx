@@ -85,9 +85,12 @@ export function KeypairFilePage() {
                 disabled={!secretKey || importKeypair.isPending}
                 onClick={() =>
                     secretKey &&
-                    importKeypair.mutate(secretKey, {
-                        onSuccess: async () => navigate({ to: nextWalletPath(await getWalletStatus()) }),
-                    })
+                    importKeypair.mutate(
+                        { secretKey, keypairType: 'keypair-file' },
+                        {
+                            onSuccess: async () => navigate({ to: nextWalletPath(await getWalletStatus()) }),
+                        }
+                    )
                 }
             >
                 Import keypair

@@ -1,5 +1,4 @@
-import { Connection, Keypair, Transaction, VersionedTransaction, type SendOptions } from '@solana/web3.js';
-import nacl from 'tweetnacl';
+import { Connection, Transaction, VersionedTransaction, type SendOptions } from '@solana/web3.js';
 import { requestApproval, requireApproval } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain, validateRequestedChain } from '@/extension/background/rpc';
 import {
@@ -11,6 +10,7 @@ import {
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
 import type { ProviderRequest, TransactionReview } from '@/extension/shared/messages';
+import { clearSigner, signMessageBytes, type WalletSigner } from '@/extension/shared/signer';
 import type { ActiveRpc } from '@/extension/storage/rpcs';
 import { saveTransaction, saveTransactions, type SavedTransactionMethod } from '@/extension/storage/saved-transactions';
 import { isTrusted, requireTrusted, trust, untrust } from '@/extension/storage/trusted-origins';
@@ -55,7 +55,7 @@ export async function handleProviderRequest(
                 await requireApproval(origin, 'Sign message?', [
                     printable(text) ? text : `${message.length} binary bytes`,
                 ]);
-                return Array.from(nacl.sign.detached(message, keypair.secretKey));
+                return Array.from(await signMessageBytes(message, keypair));
             }
             case 'signTransaction': {
                 await requireTrusted(origin);
@@ -176,7 +176,7 @@ export async function handleProviderRequest(
             }
         }
     } finally {
-        keypair.secretKey.fill(0);
+        clearSigner(keypair);
     }
 }
 
@@ -185,7 +185,7 @@ async function approveOrSaveTransactionForLater(
     transaction: Transaction | VersionedTransaction,
     method: SavedTransactionMethod,
     options: SendOptions | undefined,
-    keypair: Keypair,
+    keypair: WalletSigner,
     rpc: ActiveRpc,
     connection: Connection | null
 ): Promise<void> {

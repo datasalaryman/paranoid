@@ -1,4 +1,4 @@
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import { requestApproval } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain } from '@/extension/background/rpc';
 import {
@@ -6,21 +6,32 @@ import {
     recentBlockhash,
     replaceRecentBlockhash,
     serialize,
+    sign,
     simulateTransactionDetails,
     transactionMessageBase64,
 } from '@/extension/background/transactions';
-import type { WalletStatus } from '@/extension/shared/messages';
+import type { WalletStatus, WalletSummary } from '@/extension/shared/messages';
 import { parseSolAmount, validateSolRecipient } from '@/extension/shared/send-sol';
-import { getActiveKeypair, getActiveSigner, listKeypairs } from '@/extension/storage/keypairs';
+import { clearSigner, type WalletSigner } from '@/extension/shared/signer';
+import { getActiveKeypair, getActiveSigner, listKeypairs, type StoredKeypair } from '@/extension/storage/keypairs';
 import { getActiveRpc, listRpcs } from '@/extension/storage/rpcs';
 import { refreshVaultSession } from '@/extension/storage/vault';
 
 let sendingSol = false;
 
-export async function getKeypair(): Promise<Keypair> {
+export async function getKeypair(): Promise<WalletSigner> {
     const keypair = await getActiveSigner();
     if (!keypair) throw new Error('Add a keypair before connecting to Paranoid');
     return keypair;
+}
+
+function toWalletSummary(stored: StoredKeypair): WalletSummary {
+    return {
+        name: stored.name,
+        label: stored.label ?? stored.name,
+        publicKey: stored.publicKey,
+        type: stored.type ?? 'imported',
+    };
 }
 
 export async function getWalletStatus(): Promise<WalletStatus> {
@@ -42,8 +53,8 @@ export async function getWalletStatus(): Promise<WalletStatus> {
     if (active) {
         const publicKey = active.publicKey;
         return {
-            active: { name: active.name, label: active.label ?? active.name, publicKey: active.publicKey },
-            wallets: stored.map(({ name, label, publicKey }) => ({ name, label: label ?? name, publicKey })),
+            active: toWalletSummary(active),
+            wallets: stored.map(toWalletSummary),
             activeRpc: activeRpcSummary,
             rpcs,
             balance: activeRpc?.chain
@@ -70,7 +81,7 @@ export async function sendSol(request: {
 }): Promise<{ signature: string }> {
     if (sendingSol) throw new Error('A Send SOL request is already in progress');
     sendingSol = true;
-    let signer: Keypair | null = null;
+    let signer: WalletSigner | null = null;
     try {
         const recipient = validateSolRecipient(request.recipient);
         const lamports = parseSolAmount(request.amount);
@@ -139,14 +150,14 @@ export async function sendSol(request: {
         }
         signer = await getKeypair();
         if (signer.publicKey.toBase58() !== publicKey) throw new Error('The active account changed before signing');
-        transaction.partialSign(signer);
+        await sign(transaction, signer);
         const signature = await connection.sendRawTransaction(transaction.serialize(), {
             skipPreflight: false,
             preflightCommitment: 'confirmed',
         });
         return { signature };
     } finally {
-        signer?.secretKey.fill(0);
+        clearSigner(signer);
         sendingSol = false;
     }
 }
