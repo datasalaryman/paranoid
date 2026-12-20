@@ -62,11 +62,15 @@ export interface Ed25519StoredAddress extends StoredAddressBase {
 }
 
 interface HardwareAddressBase extends StoredAddressBase {
-    type: 'hardware-unruggable';
+    type: 'hardware-unruggable' | 'hardware-ledger';
     /** Factory eFuse MAC reported by Unruggable V2 GET_INFO, when available. */
     deviceMac?: string;
     /** Board profile reported by Unruggable firmware (e.g. `dual-element-se050`, `esp32-v1`). */
     boardProfile?: string;
+    /** BIP32-Ed25519 derivation path for Ledger accounts (e.g. `44'/501'/0'/0'`). */
+    derivationPath?: string;
+    /** Hardware device model name (e.g. `Ledger Nano X`, `Ledger Stax`). */
+    deviceModel?: string;
     /** Last transport used to connect this hardware wallet. */
     transport?: 'usb' | 'ble';
 }
@@ -104,7 +108,7 @@ export function isTypedSignerAddress(
 }
 
 export function isHardwareAddress(stored: StoredAddress): stored is HardwareStoredAddress {
-    return 'type' in stored && stored.type === 'hardware-unruggable';
+    return 'type' in stored && (stored.type === 'hardware-unruggable' || stored.type === 'hardware-ledger');
 }
 
 export function isEd25519Address(stored: StoredAddress): stored is Ed25519StoredAddress {

@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { ErrorView } from '@/extension/ui/components/blocks/error-view';
 import { ToastNotification } from '@/extension/ui/components/ui/toast';
 import { ApprovalPage } from '@/extension/ui/pages/approval/approval-page';
+import { LedgerPage } from '@/extension/ui/pages/hardware/ledger-page';
 import { UnruggablePage } from '@/extension/ui/pages/hardware/unruggable-page';
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
 import { GenerateKeypairPage } from '@/extension/ui/pages/keypairs/generate-keypair-page';
@@ -155,6 +156,21 @@ const hardwareUnruggableRoute = createRoute({
     },
 });
 
+const hardwareLedgerRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/hardware/ledger',
+    validateSearch: (search: Record<string, unknown>) => ({
+        mode: search.mode === 'verify' ? ('verify' as const) : ('connect' as const),
+        address: typeof search.address === 'string' && search.address ? search.address : undefined,
+        derivationPath:
+            typeof search.derivationPath === 'string' && search.derivationPath ? search.derivationPath : undefined,
+    }),
+    component: function HardwareLedgerRoute() {
+        const { mode, address, derivationPath } = hardwareLedgerRoute.useSearch();
+        return <LedgerPage mode={mode} expectedAddress={address} expectedDerivationPath={derivationPath} />;
+    },
+});
+
 const approvalRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/approval',
@@ -218,6 +234,7 @@ const routeTree = rootRoute.addChildren([
     customRpcRoute,
     rpcSettingsRoute,
     hardwareUnruggableRoute,
+    hardwareLedgerRoute,
     approvalRoute,
     sendSolRoute,
     savedTransactionsRoute,
