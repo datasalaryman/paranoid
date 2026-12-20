@@ -1,0 +1,21 @@
+export function truncateAddress(address: string): string;
+export function truncateAddress(address: string | undefined): string;
+export function truncateAddress(address: string | undefined): string {
+    return address ? `${address.slice(0, 4)}...${address.slice(-4)}` : 'Loading...';
+}
+
+export function truncateSignature(signature: string): string {
+    return signature.length > 24 ? `${signature.slice(0, 12)}...${signature.slice(-12)}` : signature;
+}
+
+export function formatBalance(lamports: number | null | undefined): string {
+    if (lamports === undefined) return 'Loading...';
+    if (lamports === null) return 'Unavailable';
+    return `${(lamports / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 9 })} SOL`;
+}
+
+export function formatSolChange(lamports: number): string {
+    if (lamports === 0) return 'No change';
+    const amount = (Math.abs(lamports) / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 9 });
+    return `${lamports > 0 ? '+' : '-'}${amount} SOL`;
+}

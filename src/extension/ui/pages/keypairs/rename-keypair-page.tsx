@@ -1,0 +1,122 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
+import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
+import { ErrorView } from '@/extension/ui/components/blocks/error-view';
+import { WalletFrame } from '@/extension/ui/components/blocks/wallet-frame';
+import { BackButton } from '@/extension/ui/components/ui/back-button';
+import {
+    buttonClassName,
+    errorClassName,
+    inputClassName,
+    labelClassName,
+    panelClassName,
+    secondaryButtonClassName,
+} from '@/extension/ui/components/ui/styles';
+import { showToast } from '@/extension/ui/components/ui/toast';
+import { getWalletStatus, nextWalletPath, useWalletStatus } from '@/extension/ui/queries';
+
+export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const status = useWalletStatus();
+    const wallet = status.data?.wallets.find(({ name }) => name === keypairName);
+    const [label, setLabel] = useState('');
+    const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+    const rename = useMutation({
+        mutationFn: (value: string) => sendMessage<boolean>({ type: 'wallet:rename', name: keypairName, label: value }),
+        onSuccess: async () => {
+            await queryClient.invalidateQueries({ queryKey: ['wallet-status'] });
+            showToast('Keypair label renamed.', 'success');
+            await navigate({ to: '/wallet' });
+        },
+    });
+    const remove = useMutation({
+        mutationFn: () => sendMessage<boolean>({ type: 'wallet:remove', name: keypairName }),
+        onSuccess: async () => {
+            queryClient.removeQueries({ queryKey: ['saved-transactions'] });
+            await queryClient.invalidateQueries({ queryKey: ['wallet-status'] });
+            showToast('Keypair removed.', 'success');
+            await navigate({ to: nextWalletPath(await getWalletStatus()) });
+        },
+    });
+
+    useEffect(() => {
+        if (wallet) setLabel(wallet.label);
+    }, [wallet]);
+
+    if (status.isError) return <ErrorView message={errorMessage(status.error)} />;
+    if (!status.isPending && !wallet) return <ErrorView message="Keypair not found" />;
+
+    return (
+        <WalletFrame eyebrow="PARANOID / KEYPAIR SETTINGS">
+            <BackButton fallback="/wallet" />
+            <h1 className="mt-0 mb-3 text-2xl leading-[1.15] font-bold">Keypair settings</h1>
+            <p className="mb-5 text-sm leading-normal text-[#b7c8ba]">
+                Choose a label that makes this keypair easy to identify.
+            </p>
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (label.trim()) rename.mutate(label);
+                }}
+            >
+                <label className={labelClassName} htmlFor="keypair-label">
+                    Label
+                </label>
+                <input
+                    id="keypair-label"
+                    className={inputClassName}
+                    maxLength={40}
+                    value={label}
+                    onChange={(event) => setLabel(event.target.value)}
+                    autoFocus
+                />
+                {wallet && <p className={`${panelClassName} truncate text-xs text-[#b7c8ba]`}>{wallet.publicKey}</p>}
+                {rename.isError && <p className={errorClassName}>{errorMessage(rename.error)}</p>}
+                <button
+                    className={`${buttonClassName} mt-4 w-full`}
+                    disabled={!wallet || !label.trim() || label.trim() === wallet.label || rename.isPending}
+                    type="submit"
+                >
+                    Save label
+                </button>
+            </form>
+            <section className="mt-8 border-t border-[#36433a] pt-5">
+                <h2 className="m-0 text-sm font-bold text-[#ff8f8f]">Remove keypair</h2>
+                <p className="my-3 text-xs leading-normal text-[#b7c8ba]">
+                    This permanently removes the encrypted keypair and its saved transactions from this browser.
+                </p>
+                {remove.isError && <p className={errorClassName}>{errorMessage(remove.error)}</p>}
+                {confirmingRemoval ? (
+                    <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                            className={secondaryButtonClassName}
+                            disabled={remove.isPending}
+                            type="button"
+                            onClick={() => setConfirmingRemoval(false)}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            className={`${buttonClassName} bg-[#ff8f8f] text-[#240909]`}
+                            disabled={!wallet || remove.isPending}
+                            type="button"
+                            onClick={() => remove.mutate()}
+                        >
+                            Remove permanently
+                        </button>
+                    </div>
+                ) : (
+                    <button
+                        className="w-full cursor-pointer rounded-sm border border-[#7d3f3f] bg-[#2a1717] p-[13px] font-bold text-[#ffb3b3] hover:bg-[#361b1b]"
+                        type="button"
+                        onClick={() => setConfirmingRemoval(true)}
+                    >
+                        Remove keypair
+                    </button>
+                )}
+            </section>
+        </WalletFrame>
+    );
+}

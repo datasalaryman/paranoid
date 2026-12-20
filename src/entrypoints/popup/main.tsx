@@ -1,9 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ExtensionApp } from '@/extension/app';
-import { prepareFileSelection } from '@/extension/file-selection';
-import type { VaultStatus, WalletStatus } from '@/extension/messages';
-import '@/extension/wallet.css';
+import type { VaultStatus, WalletStatus } from '@/extension/shared/messages';
+import { ExtensionApp } from '@/extension/ui/app';
+import { prepareFileSelection } from '@/extension/ui/file-selection';
+import '@/extension/ui/wallet.css';
 
 async function renderPopup() {
     const { welcomeCompleted } = await chrome.storage.local.get('welcomeCompleted');

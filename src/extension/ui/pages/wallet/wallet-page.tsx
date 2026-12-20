@@ -1,0 +1,85 @@
+import { getRpcExplorerAccountTokensUrl } from '@/extension/shared/explorer';
+import { formatBalance, truncateAddress } from '@/extension/shared/format';
+import { errorMessage } from '@/extension/shared/runtime-messaging';
+import { SolanaIdentifierActions } from '@/extension/ui/components/blocks/solana-identifier-actions';
+import { TransactionNavigation } from '@/extension/ui/components/blocks/transaction-navigation';
+import { WalletFrame } from '@/extension/ui/components/blocks/wallet-frame';
+import { AccountNavigation } from '@/extension/ui/components/groups/account-navigation';
+import { SignOnlyExplorerLinks } from '@/extension/ui/components/groups/sign-only-explorer-links';
+import { errorClassName, labelClassName, panelClassName, warningClassName } from '@/extension/ui/components/ui/styles';
+import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
+import { AddRpcPage } from '@/extension/ui/pages/rpcs/add-rpc-page';
+import { useSavedTransactions, useWalletStatus } from '@/extension/ui/queries';
+
+export function WalletPage() {
+    const status = useWalletStatus();
+    const savedTransactions = useSavedTransactions(status.data?.active?.publicKey, status.data?.activeRpc?.id);
+
+    if (!status.isPending && !status.isError && !status.data.active) return <AddKeypairPage />;
+    if (!status.isPending && !status.isError && !status.data.activeRpc) return <AddRpcPage />;
+
+    const active = status.data?.active;
+    const activeRpc = status.data?.activeRpc;
+    const explorerUrl = active ? getRpcExplorerAccountTokensUrl(active.publicKey, activeRpc) : undefined;
+
+    return (
+        <WalletFrame
+            eyebrow="PARANOID / DEVELOPMENT WALLET"
+            topNav={
+                <AccountNavigation
+                    wallets={status.data?.wallets ?? []}
+                    activeWallet={active ?? null}
+                    rpcs={status.data?.rpcs ?? []}
+                    activeRpc={activeRpc ?? null}
+                />
+            }
+            bottomNav={
+                activeRpc?.chain && (
+                    <TransactionNavigation savedTransactionCount={savedTransactions.data?.length ?? 0} />
+                )
+            }
+        >
+            <div className="mt-3 mb-6 flex items-center gap-2">
+                <h1 className="m-0 font-mono text-2xl leading-[1.15] font-bold">
+                    {truncateAddress(active?.publicKey)}
+                </h1>
+                {active && <SolanaIdentifierActions value={active.publicKey} rpc={activeRpc} />}
+            </div>
+            {status.isError ? (
+                <p className={errorClassName}>{errorMessage(status.error)}</p>
+            ) : activeRpc?.kind === 'sign-only' ? (
+                active && <SignOnlyExplorerLinks publicKey={active.publicKey} />
+            ) : (
+                <div>
+                    <p className={labelClassName}>Balance</p>
+                    <p className={panelClassName}>{formatBalance(status.data?.balance)}</p>
+                    {explorerUrl && (
+                        <div className="my-[1em] rounded-[6px] border border-[#36433a] bg-[#101411] p-[14px] text-xs leading-relaxed text-[#b7c8ba]">
+                            Paranoid will not show your token balances. To view them, visit Solana Explorer{' '}
+                            <a
+                                className="inline-flex items-center gap-1 font-semibold text-[#68f58a] underline decoration-[#68f58a]/50 underline-offset-2 hover:decoration-[#68f58a]"
+                                href={explorerUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                here
+                                <svg
+                                    aria-hidden="true"
+                                    className="size-3"
+                                    viewBox="0 0 16 16"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.75"
+                                >
+                                    <path d="M5 11 11 5M6 5h5v5" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                            </a>
+                            .
+                        </div>
+                    )}
+                </div>
+            )}
+            <p className={warningClassName}>Keypairs and custom RPC URLs are encrypted at rest.</p>
+        </WalletFrame>
+    );
+}

@@ -1,5 +1,5 @@
 import { injectScript } from 'wxt/utils/inject-script';
-import { setupContent } from '@/extension/content';
+import { setupContent } from '@/extension/page/content';
 
 export default defineContentScript({
     matches: ['http://*/*', 'https://*/*'],

@@ -1,0 +1,122 @@
+import type { ConfirmedSignatureInfo } from '@solana/web3.js';
+import type { SolanaChain } from '@/lib/solana';
+
+export type ProviderMethod =
+    'connect' | 'disconnect' | 'signAndSendTransaction' | 'signTransaction' | 'signAllTransactions' | 'signMessage';
+
+export interface ProviderRequest {
+    channel: 'paranoid:page';
+    id: string;
+    method: ProviderMethod;
+    params?: unknown;
+}
+
+export interface ProviderResponse {
+    channel: 'paranoid:extension';
+    id: string;
+    result?: unknown;
+    error?: string;
+}
+
+export interface ApprovalDetails {
+    id: string;
+    origin: string;
+    title: string;
+    lines: string[];
+    transaction?: boolean;
+    canSaveForLater?: boolean;
+    canRefreshBlockhash?: boolean;
+    balanceChanges?: SolBalanceChange[];
+    instructionTree?: InstructionTreeNode[];
+    transactionMessage?: string;
+    requiredSignerCount?: number;
+    transactions?: TransactionReview[];
+}
+
+export interface TransactionReview {
+    title: string;
+    lines: string[];
+    balanceChanges?: SolBalanceChange[];
+    instructionTree?: InstructionTreeNode[];
+    transactionMessage: string;
+    requiredSignerCount: number;
+}
+
+export type ApprovalDecision = 'approve' | 'cancel' | 'save-for-later';
+
+export interface SavedTransactionSummary {
+    id: string;
+    origin: string;
+    title: string;
+    lines: string[];
+    method: 'signTransaction' | 'signAndSendTransaction';
+    createdAt: number;
+    expiredBlockhash: boolean;
+    pinned?: boolean;
+    simulationError?: string;
+    balanceChanges?: SolBalanceChange[];
+    instructionTree?: InstructionTreeNode[];
+    transactionMessage: string;
+}
+
+export interface TransactionHistoryItem {
+    signature: string;
+    slot: number;
+    blockTime: number | null;
+    confirmationStatus: ConfirmedSignatureInfo['confirmationStatus'];
+    memo: string | null;
+    failed: boolean;
+}
+
+export interface TransactionHistoryPage {
+    transactions: TransactionHistoryItem[];
+    nextBefore?: string;
+}
+
+export interface TransactionHistoryDetails {
+    balanceChanges: SolBalanceChange[];
+    instructionTree: InstructionTreeNode[];
+}
+
+export interface InstructionTreeNode {
+    programId: string;
+    data: number[];
+    instructionName?: string;
+    innerInstructions: InstructionTreeNode[];
+}
+
+export interface SolBalanceChange {
+    address: string;
+    lamports: number;
+}
+
+export interface WalletSummary {
+    name: string;
+    label: string;
+    publicKey: string;
+}
+
+export interface WalletStatus {
+    active: WalletSummary | null;
+    wallets: WalletSummary[];
+    activeRpc: ActiveRpcSummary | null;
+    rpcs: RpcSummary[];
+    balance: number | null;
+}
+
+export interface RpcSummary {
+    id: string;
+    name: string;
+    kind: 'localnet' | 'devnet' | 'testnet' | 'custom' | 'sign-only';
+    chain: SolanaChain | null;
+    explorerMainnet?: boolean;
+}
+
+export interface ActiveRpcSummary extends RpcSummary {
+    url: string;
+}
+
+export interface VaultStatus {
+    configured: boolean;
+    unlocked: boolean;
+}
