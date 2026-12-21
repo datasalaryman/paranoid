@@ -1,3 +1,5 @@
+import type { ImportedSource, LocalSource } from '@/extension/shared/signer';
+
 export const DATABASE_NAME = 'paranoid-wallet';
 export const DATABASE_VERSION = 5;
 
@@ -12,21 +14,41 @@ export interface EncryptedValue {
     ciphertext: number[];
 }
 
-export interface StoredKeypair {
+export type ImportedKeypairType = ImportedSource;
+export type KeypairType = LocalSource;
+
+interface StoredKeypairBase {
     name: string;
     label?: string;
     publicKey: string;
-    encryptedSecretKey: EncryptedValue;
     createdAt: number;
 }
 
-export interface LegacyStoredKeypair extends Omit<StoredKeypair, 'encryptedSecretKey'> {
+export interface GeneratedStoredKeypair extends StoredKeypairBase {
+    type: 'generated';
+    keyPair: CryptoKeyPair;
+}
+
+export interface EncryptedStoredKeypair extends StoredKeypairBase {
+    type?: ImportedKeypairType;
+    encryptedSecretKey: EncryptedValue;
+}
+
+export type StoredKeypair = GeneratedStoredKeypair | EncryptedStoredKeypair;
+
+export interface LegacyStoredKeypair extends StoredKeypairBase {
+    type?: ImportedKeypairType;
     secretKey: number[];
     encryptedSecretKey?: never;
+    keyPair?: never;
 }
 
 export function isLegacyKeypair(stored: StoredKeypair | LegacyStoredKeypair): stored is LegacyStoredKeypair {
     return 'secretKey' in stored;
+}
+
+export function isGeneratedKeypair(stored: StoredKeypair | LegacyStoredKeypair): stored is GeneratedStoredKeypair {
+    return stored.type === 'generated' && 'keyPair' in stored;
 }
 
 export function scopedKey(publicKey: string, rpcId: string): string {

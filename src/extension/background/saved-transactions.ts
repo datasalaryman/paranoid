@@ -1,4 +1,4 @@
-import { Connection, Keypair, Transaction, VersionedTransaction } from '@solana/web3.js';
+import { Connection, Transaction, VersionedTransaction } from '@solana/web3.js';
 import { requireActiveRpc, resolveRpcChain, validateRequestedChain } from '@/extension/background/rpc';
 import {
     deserialize,
@@ -11,6 +11,7 @@ import {
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
 import type { SavedTransactionSummary } from '@/extension/shared/messages';
+import { clearSigner, type WalletSigner } from '@/extension/shared/signer';
 import { getActiveKeypair } from '@/extension/storage/keypairs';
 import { getActiveRpc } from '@/extension/storage/rpcs';
 import {
@@ -108,7 +109,7 @@ export async function signSavedTransaction(id: string): Promise<{ signature: str
     if (!storedKeypair) throw new Error('Select a keypair first');
     const savedTransaction = await claimSavedTransaction(storedKeypair.publicKey, rpc.id, id);
 
-    let keypair: Keypair | null = null;
+    let keypair: WalletSigner | null = null;
     try {
         validateRequestedChain({ channel: 'paranoid:page', id, method: savedTransaction.method }, rpc.chain);
         keypair = await getKeypair();
@@ -141,7 +142,7 @@ export async function signSavedTransaction(id: string): Promise<{ signature: str
         await releaseSavedTransaction(storedKeypair.publicKey, rpc.id, id).catch(() => undefined);
         throw error;
     } finally {
-        keypair?.secretKey.fill(0);
+        clearSigner(keypair);
     }
 }
 
