@@ -21,7 +21,7 @@ export interface ProviderResponse {
     error?: string;
 }
 
-export type HardwareWalletKind = 'unruggable';
+export type HardwareWalletKind = 'unruggable' | 'ledger';
 
 export interface HardwareSigningPayload {
     label: string;
@@ -34,6 +34,8 @@ export interface HardwareSigningRequest {
     scheme?: TypedSignerSchemeId;
     address: string;
     deviceMac?: string;
+    derivationPath?: string;
+    deviceModel?: string;
     transport?: 'usb' | 'ble';
     payloads: HardwareSigningPayload[];
 }
@@ -116,12 +118,15 @@ export type WalletType =
     | 'seed-phrase'
     | 'keypair-file'
     | 'imported'
-    | 'hardware-unruggable';
+    | 'hardware-unruggable'
+    | 'hardware-ledger';
 
 export interface HardwareWalletMetadata {
     kind: HardwareWalletKind;
     deviceMac?: string;
     boardProfile?: string;
+    derivationPath?: string;
+    deviceModel?: string;
     transport?: 'usb' | 'ble';
 }
 

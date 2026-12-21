@@ -25,6 +25,9 @@ export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
     const wallet = status.data?.wallets.find(({ name }) => name === keypairName);
     const typedScheme = wallet && isTypedSignerSchemeId(wallet.scheme) ? getTypedSignerScheme(wallet.scheme) : null;
     const isGeneratedEd25519 = Boolean(wallet && !typedScheme && wallet.type === 'generated');
+    const isHardwareWallet = Boolean(
+        wallet && (wallet.type === 'hardware-unruggable' || wallet.type === 'hardware-ledger')
+    );
     const [label, setLabel] = useState('');
     const [confirmingRemoval, setConfirmingRemoval] = useState(false);
     const rename = useMutation({
@@ -84,6 +87,12 @@ export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
                                 : formatWalletType(wallet.type)}
                         </p>
                         <p className="m-0 truncate font-mono">{wallet.publicKey}</p>
+                        {wallet.hardware?.kind === 'ledger' && (
+                            <p className="m-0 text-[11px] text-[#829486]">
+                                {wallet.hardware.deviceModel ? `Device: ${wallet.hardware.deviceModel}` : 'Ledger'}
+                                {wallet.hardware.derivationPath ? ` · Path: ${wallet.hardware.derivationPath}` : ''}
+                            </p>
+                        )}
                         {typedScheme && (
                             <p className="m-0 text-[11px] text-[#829486]">
                                 Scheme: {typedScheme.label} (0x{typedScheme.wireId.toString(16).padStart(2, '0')}) ·
@@ -114,9 +123,11 @@ export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
             <section className="mt-8 border-t border-[#36433a] pt-5">
                 <h2 className="m-0 text-sm font-bold text-[#ff8f8f]">Remove keypair</h2>
                 <p className="my-3 text-xs leading-normal text-[#b7c8ba]">
-                    {isGeneratedEd25519
-                        ? 'This permanently removes the generated keypair and its saved transactions from this browser. Because it cannot be recovered as a keypair JSON or seed phrase, removing it permanently deletes access to this account.'
-                        : 'This permanently removes the encrypted keypair and its saved transactions from this browser.'}
+                    {isHardwareWallet
+                        ? 'This removes this hardware account and its saved transactions from Paranoid. Your keys remain safely on your hardware device.'
+                        : isGeneratedEd25519
+                          ? 'This permanently removes the generated keypair and its saved transactions from this browser. Because it cannot be recovered as a keypair JSON or seed phrase, removing it permanently deletes access to this account.'
+                          : 'This permanently removes the encrypted keypair and its saved transactions from this browser.'}
                 </p>
                 {remove.isError && <p className={errorClassName}>{errorMessage(remove.error)}</p>}
                 {confirmingRemoval ? (

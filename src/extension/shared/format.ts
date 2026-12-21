@@ -27,6 +27,8 @@ export function formatHardwareWalletName(kind: HardwareWalletKind): string {
     switch (kind) {
         case 'unruggable':
             return 'Unruggable';
+        case 'ledger':
+            return 'Ledger';
     }
 }
 
@@ -42,6 +44,8 @@ export function formatWalletType(type: WalletType): string {
             return 'Imported';
         case 'hardware-unruggable':
             return 'Unruggable';
+        case 'hardware-ledger':
+            return 'Ledger';
     }
 }
 
