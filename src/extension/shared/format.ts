@@ -1,4 +1,5 @@
-import type { WalletType } from '@/extension/shared/messages';
+import type { SignerScheme, WalletType } from '@/extension/shared/messages';
+import { ED25519_SCHEME_ID, getTypedSignerScheme, isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export function truncateAddress(address: string): string;
 export function truncateAddress(address: string | undefined): string;
@@ -33,4 +34,10 @@ export function formatWalletType(type: WalletType): string {
         case 'imported':
             return 'Imported';
     }
+}
+
+export function formatSignerScheme(scheme: SignerScheme | undefined): string {
+    if (!scheme || scheme === ED25519_SCHEME_ID) return 'Ed25519';
+    if (isTypedSignerSchemeId(scheme)) return getTypedSignerScheme(scheme).label;
+    return scheme;
 }

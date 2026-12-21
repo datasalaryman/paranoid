@@ -1,30 +1,34 @@
-import { createSignerFromKeyPair, generateKeyPairSigner } from '@solana/kit';
-import { Keypair, PublicKey } from '@solana/web3.js';
-import { signerFromSecretKey, type WalletSigner } from '@/extension/shared/signer';
+import { generateKeyPairSigner } from '@solana/kit';
+import { Keypair } from '@solana/web3.js';
+import type { WalletSigner } from '@/extension/shared/signer';
 import {
-    isGeneratedKeypair,
+    ACTIVE_ADDRESS_KEY,
+    ACTIVE_KEYPAIR_KEY,
+    createAccountName,
+    getActiveAddress,
+    getActiveWalletSigner,
+    readAllAccountNames,
+    removeAddress,
+    renameAddress,
+    selectAddress,
+    type StoredAccount,
+} from '@/extension/storage/addresses';
+import {
+    ADDRESS_STORE,
     isLegacyKeypair,
     KEYPAIR_STORE,
     openDatabase,
     request,
-    SAVED_TRANSACTIONS_STORE,
     SETTINGS_STORE,
-    TRANSACTION_HISTORY_STORE,
     transactionDone,
+    type Ed25519StoredAddress,
     type EncryptedStoredKeypair,
     type GeneratedStoredKeypair,
     type ImportedKeypairType,
     type LegacyStoredKeypair,
     type StoredKeypair,
 } from '@/extension/storage/database';
-import {
-    decrypt,
-    encrypt,
-    keypairAdditionalData,
-    requireUnlockedVault,
-    restoreVaultSession,
-    touchVault,
-} from '@/extension/storage/vault';
+import { encrypt, keypairAdditionalData, requireUnlockedVault } from '@/extension/storage/vault';
 
 export type {
     EncryptedStoredKeypair,
@@ -33,42 +37,7 @@ export type {
     KeypairType,
     StoredKeypair,
 } from '@/extension/storage/database';
-
-const ACTIVE_KEY = 'activeKeypair';
-
-const COLORS = [
-    'Amber',
-    'Blue',
-    'Coral',
-    'Gold',
-    'Green',
-    'Indigo',
-    'Ivory',
-    'Orange',
-    'Pink',
-    'Purple',
-    'Red',
-    'Silver',
-    'Teal',
-    'Violet',
-];
-
-const ANIMALS = [
-    'Badger',
-    'Bear',
-    'Crane',
-    'Dolphin',
-    'Falcon',
-    'Fox',
-    'Gecko',
-    'Horse',
-    'Koala',
-    'Otter',
-    'Panda',
-    'Raven',
-    'Tiger',
-    'Wolf',
-];
+export type { StoredAccount } from '@/extension/storage/addresses';
 
 export async function listKeypairs(): Promise<StoredKeypair[]> {
     const keypairs = await readAllKeypairs();
@@ -80,28 +49,33 @@ export async function addKeypair(secretKey: Uint8Array, type: ImportedKeypairTyp
     if (type !== 'seed-phrase' && type !== 'keypair-file') {
         throw new Error('Unsupported keypair import type');
     }
-    const keypair = Keypair.fromSecretKey(secretKey);
-    const existingNames = new Set((await readAllKeypairs()).map(({ name }) => name));
+    const keypair = await Keypair.fromSecretKey(secretKey);
+    const existingNames = await readAllAccountNames();
     const metadata = {
-        name: createKeypairName(existingNames),
+        name: createAccountName(existingNames),
         publicKey: keypair.publicKey.toBase58(),
         createdAt: Date.now(),
     };
-    const stored: EncryptedStoredKeypair = {
-        ...metadata,
-        type,
-        encryptedSecretKey: await encrypt(key, keypair.secretKey, keypairAdditionalData(metadata)),
-    };
-    await saveStoredKeypair(stored);
-    return stored;
+    const rawSecret = keypair.secretKey;
+    try {
+        const stored: EncryptedStoredKeypair = {
+            ...metadata,
+            type,
+            encryptedSecretKey: await encrypt(key, rawSecret, keypairAdditionalData(metadata)),
+        };
+        await saveStoredKeypair(stored);
+        return stored;
+    } finally {
+        rawSecret.fill(0);
+    }
 }
 
 export async function generateKeypair(): Promise<GeneratedStoredKeypair> {
     requireUnlockedVault();
     const signer = await generateKeyPairSigner();
-    const existingNames = new Set((await readAllKeypairs()).map(({ name }) => name));
+    const existingNames = await readAllAccountNames();
     const stored: GeneratedStoredKeypair = {
-        name: createKeypairName(existingNames),
+        name: createAccountName(existingNames),
         publicKey: signer.address,
         type: 'generated',
         keyPair: signer.keyPair,
@@ -111,128 +85,42 @@ export async function generateKeypair(): Promise<GeneratedStoredKeypair> {
     return stored;
 }
 
-export async function getActiveKeypair(): Promise<StoredKeypair | null> {
-    const database = await openDatabase();
-    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE]);
-    const keypairs = transaction.objectStore(KEYPAIR_STORE);
-    const setting = await request<{ key: string; value: string } | undefined>(
-        transaction.objectStore(SETTINGS_STORE).get(ACTIVE_KEY)
-    );
-    const active = setting
-        ? await request<StoredKeypair | LegacyStoredKeypair | undefined>(keypairs.get(setting.value))
-        : undefined;
-    const fallback =
-        active ?? (await request<Array<StoredKeypair | LegacyStoredKeypair>>(keypairs.getAll()))[0] ?? null;
-    database.close();
-    if (fallback && isLegacyKeypair(fallback)) throw new Error('Create a password to encrypt existing keypairs');
-    return fallback;
+export async function getActiveKeypair(): Promise<StoredAccount | null> {
+    return getActiveAddress();
 }
 
 export async function getActiveSigner(): Promise<WalletSigner | null> {
-    await restoreVaultSession();
-    const stored = await getActiveKeypair();
-    if (!stored) return null;
-    const key = requireUnlockedVault();
-    if (isGeneratedKeypair(stored)) {
-        const signer = await createSignerFromKeyPair(stored.keyPair);
-        if (signer.address !== stored.publicKey) throw new Error('Stored keypair public key mismatch');
-        return {
-            source: 'generated',
-            addressKind: 'ed25519',
-            publicKey: new PublicKey(signer.address),
-            keyPair: signer.keyPair,
-        };
-    }
-    const plaintext = await decrypt(key, stored.encryptedSecretKey, keypairAdditionalData(stored));
-    try {
-        return signerFromSecretKey(plaintext, stored.type);
-    } finally {
-        plaintext.fill(0);
-    }
+    return getActiveWalletSigner();
 }
 
 export async function selectKeypair(name: string): Promise<void> {
-    touchVault();
-    const database = await openDatabase();
-    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
-    const exists = await request<StoredKeypair | undefined>(transaction.objectStore(KEYPAIR_STORE).get(name));
-    if (!exists) throw new Error('Keypair not found');
-    transaction.objectStore(SETTINGS_STORE).put({ key: ACTIVE_KEY, value: name });
-    await transactionDone(transaction);
-    database.close();
+    return selectAddress(name);
 }
 
 export async function renameKeypair(name: string, value: string): Promise<void> {
-    touchVault();
-    const label = value.trim();
-    if (!label) throw new Error('Enter a keypair label');
-    if (label.length > 40) throw new Error('Keypair labels must be 40 characters or fewer');
-
-    const database = await openDatabase();
-    const transaction = database.transaction(KEYPAIR_STORE, 'readwrite');
-    const store = transaction.objectStore(KEYPAIR_STORE);
-    const stored = await request<StoredKeypair | undefined>(store.get(name));
-    if (!stored) {
-        database.close();
-        throw new Error('Keypair not found');
-    }
-    store.put({ ...stored, label });
-    await transactionDone(transaction);
-    database.close();
+    return renameAddress(name, value);
 }
 
 export async function removeKeypair(name: string): Promise<void> {
-    touchVault();
-    const database = await openDatabase();
-    const transaction = database.transaction(
-        [KEYPAIR_STORE, SETTINGS_STORE, SAVED_TRANSACTIONS_STORE, TRANSACTION_HISTORY_STORE],
-        'readwrite'
-    );
-    const keypairs = transaction.objectStore(KEYPAIR_STORE);
-    const settings = transaction.objectStore(SETTINGS_STORE);
-    const savedTransactions = transaction.objectStore(SAVED_TRANSACTIONS_STORE);
-    const histories = transaction.objectStore(TRANSACTION_HISTORY_STORE);
-    const [stored, allKeypairs, activeSetting, savedTransactionKeys, historyKeys] = await Promise.all([
-        request<StoredKeypair | undefined>(keypairs.get(name)),
-        request<StoredKeypair[]>(keypairs.getAll()),
-        request<{ key: string; value: string } | undefined>(settings.get(ACTIVE_KEY)),
-        request<IDBValidKey[]>(savedTransactions.getAllKeys()),
-        request<IDBValidKey[]>(histories.getAllKeys()),
-    ]);
-    if (!stored) {
-        database.close();
-        throw new Error('Keypair not found');
-    }
-
-    const remaining = allKeypairs
-        .filter((keypair) => keypair.name !== name)
-        .sort((left, right) => left.createdAt - right.createdAt);
-    keypairs.delete(name);
-    if (activeSetting?.value === name) {
-        const next = remaining[0];
-        if (next) settings.put({ key: ACTIVE_KEY, value: next.name });
-        else settings.delete(ACTIVE_KEY);
-    }
-    if (!remaining.some((keypair) => keypair.publicKey === stored.publicKey)) {
-        const scopePrefix = `${stored.publicKey}:`;
-        savedTransactionKeys.forEach((key) => {
-            if (typeof key === 'string' && key.startsWith(scopePrefix)) savedTransactions.delete(key);
-        });
-        historyKeys.forEach((key) => {
-            if (typeof key === 'string' && key.startsWith(scopePrefix)) histories.delete(key);
-        });
-    }
-
-    await transactionDone(transaction);
-    database.close();
+    return removeAddress(name);
 }
 
 async function saveStoredKeypair(stored: StoredKeypair): Promise<void> {
     const database = await openDatabase();
-    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
-    const store = transaction.objectStore(KEYPAIR_STORE);
-    store.add(stored);
-    transaction.objectStore(SETTINGS_STORE).put({ key: ACTIVE_KEY, value: stored.name });
+    const transaction = database.transaction([KEYPAIR_STORE, ADDRESS_STORE, SETTINGS_STORE], 'readwrite');
+    transaction.objectStore(KEYPAIR_STORE).add(stored);
+    const addressRecord: Ed25519StoredAddress = {
+        name: stored.name,
+        ...(stored.label !== undefined ? { label: stored.label } : {}),
+        address: stored.publicKey,
+        scheme: 'ed25519',
+        keypairName: stored.name,
+        createdAt: stored.createdAt,
+    };
+    transaction.objectStore(ADDRESS_STORE).put(addressRecord);
+    const settings = transaction.objectStore(SETTINGS_STORE);
+    settings.put({ key: ACTIVE_ADDRESS_KEY, value: stored.name });
+    settings.put({ key: ACTIVE_KEYPAIR_KEY, value: stored.name });
     await transactionDone(transaction);
     database.close();
 }
@@ -244,13 +132,4 @@ async function readAllKeypairs(): Promise<Array<StoredKeypair | LegacyStoredKeyp
     );
     database.close();
     return keypairs.sort((left, right) => left.createdAt - right.createdAt);
-}
-
-function createKeypairName(existingNames: Set<string>): string {
-    const available = COLORS.flatMap((color) => ANIMALS.map((animal) => `${color} ${animal}`)).filter(
-        (name) => !existingNames.has(name)
-    );
-    if (!available.length) throw new Error('No keypair names are available');
-    const randomValue = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-    return available[randomValue % available.length]!;
 }

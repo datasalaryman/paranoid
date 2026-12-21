@@ -9,11 +9,27 @@ import {
     sign,
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
+import { formatSignerScheme } from '@/extension/shared/format';
 import type { ProviderRequest, TransactionReview } from '@/extension/shared/messages';
-import { clearSigner, signMessageBytes, type WalletSigner } from '@/extension/shared/signer';
+import {
+    clearSigner,
+    getSignerAddress,
+    isTypedWalletSigner,
+    signMessageBytes,
+    type WalletSigner,
+} from '@/extension/shared/signer';
 import type { ActiveRpc } from '@/extension/storage/rpcs';
 import { saveTransaction, saveTransactions, type SavedTransactionMethod } from '@/extension/storage/saved-transactions';
 import { isTrusted, requireTrusted, trust, untrust } from '@/extension/storage/trusted-origins';
+import { V2Transaction } from '@/lib/transaction-v2';
+
+function assertSignerSupportsTransaction(signer: WalletSigner, transaction: Transaction | VersionedTransaction): void {
+    if (isTypedWalletSigner(signer) && !(transaction instanceof V2Transaction)) {
+        throw new Error(
+            `${formatSignerScheme(signer.scheme)} typed signer ${signer.address.toBase58()} can only sign v2 transactions`
+        );
+    }
+}
 
 export async function handleProviderRequest(
     request: ProviderRequest,
@@ -21,6 +37,7 @@ export async function handleProviderRequest(
 ): Promise<unknown> {
     const origin = getOrigin(sender);
     const keypair = await getKeypair();
+    const accountAddress = getSignerAddress(keypair).toBase58();
 
     try {
         const rpc = await requireActiveRpc();
@@ -38,12 +55,15 @@ export async function handleProviderRequest(
                 if (!trusted && onlyIfTrusted) throw new Error('This site is not connected to Paranoid');
                 if (!trusted) {
                     await requireApproval(origin, 'Connect to Paranoid?', [
-                        `Account: ${keypair.publicKey.toBase58()}`,
+                        `Account: ${accountAddress}`,
+                        ...(isTypedWalletSigner(keypair)
+                            ? [`Signer scheme: ${formatSignerScheme(keypair.scheme)} (Typed Signer)`]
+                            : []),
                         `Network: ${rpc.chain ? `Solana ${rpc.name}` : 'Sign Only (any cluster)'}`,
                     ]);
                     await trust(origin);
                 }
-                return keypair.publicKey.toBase58();
+                return accountAddress;
             }
             case 'disconnect':
                 await untrust(origin);
@@ -61,6 +81,7 @@ export async function handleProviderRequest(
                 await requireTrusted(origin);
                 const bytes = (request.params as { transaction: number[] }).transaction;
                 const transaction = deserialize(bytes);
+                assertSignerSupportsTransaction(keypair, transaction);
                 await approveOrSaveTransactionForLater(
                     origin,
                     transaction,
@@ -71,12 +92,13 @@ export async function handleProviderRequest(
                     connection
                 );
                 await sign(transaction, keypair);
-                return Array.from(serialize(transaction));
+                return Array.from(await serialize(transaction));
             }
             case 'signAllTransactions': {
                 await requireTrusted(origin);
                 const bytes = (request.params as { transactions: number[][] }).transactions;
                 const transactions = bytes.map(deserialize);
+                for (const transaction of transactions) assertSignerSupportsTransaction(keypair, transaction);
                 const reviews: TransactionReview[] = [];
                 for (const [index, transaction] of transactions.entries()) {
                     reviews.push({
@@ -107,11 +129,13 @@ export async function handleProviderRequest(
                     connection && canSaveForLater
                         ? async () => {
                               const { blockhash } = await connection.getLatestBlockhash('confirmed');
-                              const refreshedTransactions = transactions.map((transaction) => {
-                                  const refreshed = deserialize([...serialize(transaction)]);
-                                  replaceRecentBlockhash(refreshed, blockhash);
-                                  return refreshed;
-                              });
+                              const refreshedTransactions = await Promise.all(
+                                  transactions.map(async (transaction) => {
+                                      const refreshed = deserialize([...(await serialize(transaction))]);
+                                      replaceRecentBlockhash(refreshed, blockhash);
+                                      return refreshed;
+                                  })
+                              );
                               const refreshedReviews: TransactionReview[] = [];
                               for (const [index, transaction] of refreshedTransactions.entries()) {
                                   refreshedReviews.push({
@@ -129,8 +153,11 @@ export async function handleProviderRequest(
                     if (!canSaveForLater) {
                         throw new Error('Transactions requiring multiple signers cannot be saved for later');
                     }
+                    const serializedTransactions = await Promise.all(
+                        transactions.map(async (transaction) => [...(await serialize(transaction))])
+                    );
                     await saveTransactions(
-                        keypair.publicKey.toBase58(),
+                        accountAddress,
                         rpc.id,
                         reviews.map((review, index) => ({
                             origin,
@@ -138,7 +165,7 @@ export async function handleProviderRequest(
                             lines: review.lines,
                             balanceChanges: review.balanceChanges,
                             instructionTree: review.instructionTree,
-                            transaction: [...serialize(transactions[index]!)],
+                            transaction: serializedTransactions[index]!,
                             method: 'signTransaction',
                         }))
                     );
@@ -146,7 +173,7 @@ export async function handleProviderRequest(
                 }
                 if (decision !== 'approve') throw new Error('User cancelled the request');
                 for (const transaction of transactions) await sign(transaction, keypair);
-                return transactions.map((transaction) => Array.from(serialize(transaction)));
+                return Promise.all(transactions.map(async (transaction) => Array.from(await serialize(transaction))));
             }
             case 'signAndSendTransaction': {
                 if (!connection) throw new Error('Select an RPC to sign and send transactions');
@@ -156,6 +183,7 @@ export async function handleProviderRequest(
                     options?: SendOptions;
                 };
                 const transaction = deserialize(bytes);
+                assertSignerSupportsTransaction(keypair, transaction);
                 await approveOrSaveTransactionForLater(
                     origin,
                     transaction,
@@ -171,7 +199,7 @@ export async function handleProviderRequest(
                         ? await connection.simulateTransaction(transaction)
                         : await connection.simulateTransaction(transaction);
                 if (simulation.value.err) throw new Error(`Simulation failed: ${JSON.stringify(simulation.value.err)}`);
-                const signature = await connection.sendRawTransaction(serialize(transaction), options);
+                const signature = await connection.sendRawTransaction(await serialize(transaction), options);
                 return { signature };
             }
         }
@@ -211,7 +239,7 @@ async function approveOrSaveTransactionForLater(
         },
         connection && canRefreshBlockhash
             ? async () => {
-                  const refreshed = deserialize([...serialize(transaction)]);
+                  const refreshed = deserialize([...(await serialize(transaction))]);
                   const { blockhash } = await connection.getLatestBlockhash('confirmed');
                   replaceRecentBlockhash(refreshed, blockhash);
                   const review = await reviewTransaction(refreshed, rpc, connection);
@@ -226,13 +254,13 @@ async function approveOrSaveTransactionForLater(
         if (requiredSignerCount > 1) {
             throw new Error('Transactions requiring multiple signers cannot be saved for later');
         }
-        await saveTransaction(keypair.publicKey.toBase58(), rpc.id, {
+        await saveTransaction(getSignerAddress(keypair).toBase58(), rpc.id, {
             origin,
             title,
             lines,
             balanceChanges,
             instructionTree,
-            transaction: [...serialize(transaction)],
+            transaction: [...(await serialize(transaction))],
             method,
             options,
         });

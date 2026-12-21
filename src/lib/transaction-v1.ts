@@ -1,7 +1,6 @@
 import {
     address,
     blockhash,
-    createKeyPairFromBytes,
     decompileTransactionMessage,
     getCompiledTransactionMessageDecoder,
     getCompiledTransactionMessageEncoder,
@@ -11,8 +10,11 @@ import {
     type SignatureBytes,
     type Transaction as KitTransaction,
     type TransactionMessageBytes,
+    type TransactionPartialSigner,
+    type TransactionWithLifetime,
+    type TransactionWithinSizeLimit,
 } from '@solana/kit';
-import { MessageV1, PublicKey, VersionedTransaction, type Signer } from '@solana/web3.js';
+import { MessageV1, PublicKey, VersionedTransaction } from '@solana/web3.js';
 
 function messageView(bytes: TransactionMessageBytes): MessageV1 {
     const compiled = getCompiledTransactionMessageDecoder().decode(bytes);
@@ -21,42 +23,43 @@ function messageView(bytes: TransactionMessageBytes): MessageV1 {
     if (encoded.length !== bytes.length || encoded.some((byte, index) => byte !== bytes[index])) {
         throw new Error('Invalid V1 message encoding');
     }
-    const message = new MessageV1({
+    const decoded = decompileTransactionMessage(compiled);
+    if (decoded.version !== 1) throw new Error('Expected a V1 message');
+    const config = decoded.config ?? {};
+    const transactionConfig =
+        config.computeUnitLimit !== undefined ||
+        config.loadedAccountsDataSizeLimit !== undefined ||
+        config.heapSize !== undefined ||
+        config.priorityFeeLamports !== undefined
+            ? {
+                  ...(config.computeUnitLimit !== undefined ? { computeUnitLimit: config.computeUnitLimit } : {}),
+                  ...(config.loadedAccountsDataSizeLimit !== undefined
+                      ? { loadedAccountsDataSizeLimit: config.loadedAccountsDataSizeLimit }
+                      : {}),
+                  ...(config.heapSize !== undefined ? { heapSize: config.heapSize } : {}),
+                  ...(config.priorityFeeLamports !== undefined
+                      ? { priorityFeeLamports: config.priorityFeeLamports }
+                      : {}),
+              }
+            : undefined;
+    return new MessageV1({
         header: {
             numRequiredSignatures: compiled.header.numSignerAccounts,
             numReadonlySignedAccounts: compiled.header.numReadonlySignerAccounts,
             numReadonlyUnsignedAccounts: compiled.header.numReadonlyNonSignerAccounts,
         },
         staticAccountKeys: compiled.staticAccounts.map((key) => new PublicKey(key)),
-        recentBlockhash: compiled.lifetimeToken,
+        recentBlockhash: blockhash(compiled.lifetimeToken),
         compiledInstructions: compiled.instructionHeaders.map((header, index) => ({
             programIdIndex: header.programAccountIndex,
             accountKeyIndexes: [...compiled.instructionPayloads[index]!.instructionAccountIndices],
             data: new Uint8Array(compiled.instructionPayloads[index]!.instructionData),
         })),
+        transactionConfig,
     });
-    // web3.js 1.x cannot represent all u64 fees. Keep the canonical config in Kit;
-    // refuse an unsafe numeric view instead of rounding a fee that might be displayed.
-    Object.defineProperty(message, 'transactionConfig', {
-        get() {
-            const decoded = decompileTransactionMessage(compiled);
-            if (decoded.version !== 1) throw new Error('Expected a V1 message');
-            const config = decoded.config ?? {};
-            if ((config.priorityFeeLamports ?? 0n) > BigInt(Number.MAX_SAFE_INTEGER)) {
-                throw new Error('Use V1Transaction.config for bigint priority fees');
-            }
-            return {
-                computeUnitLimit: config.computeUnitLimit ?? null,
-                loadedAccountsDataSizeLimit: config.loadedAccountsDataSizeLimit ?? null,
-                heapSize: config.heapSize ?? null,
-                priorityFee: config.priorityFeeLamports === undefined ? null : Number(config.priorityFeeLamports),
-            };
-        },
-    });
-    return message;
 }
 
-/** Wire-format boundary: web3.js 1.x supplies read-only views; Kit owns V1 writes. */
+/** Wire-format boundary: preserves canonical V1 message bytes and Kit signing semantics. */
 export class V1Transaction extends VersionedTransaction {
     #messageBytes: TransactionMessageBytes;
 
@@ -113,9 +116,31 @@ export class V1Transaction extends VersionedTransaction {
             .map((key) => new Uint8Array(signed.signatures[address(key.toBase58())] ?? new Uint8Array(64)));
     }
 
-    override async sign(signers: Signer[]): Promise<void> {
-        const keys = await Promise.all(signers.map((signer) => createKeyPairFromBytes(signer.secretKey)));
-        await this.signWithKeyPairs(keys);
+    override async sign(signers: Array<TransactionPartialSigner>): Promise<void> {
+        const signerKeys = this.message.staticAccountKeys.slice(0, this.message.header.numRequiredSignatures);
+        const required = new Set<string>(signerKeys.map((key) => key.toBase58()));
+        for (const signer of signers) {
+            if (!required.has(signer.address)) {
+                throw new Error(`Cannot sign with non signer key ${signer.address}`);
+            }
+        }
+        const kitTransaction = this.#asKitTransaction() as KitTransaction &
+            TransactionWithinSizeLimit &
+            TransactionWithLifetime;
+        const merged = { ...kitTransaction.signatures };
+        for (const signer of signers) {
+            const [signatureDictionary] = await signer.signTransactions([kitTransaction]);
+            if (signatureDictionary) {
+                for (const [signerAddress, signature] of Object.entries(signatureDictionary)) {
+                    if (signature && required.has(signerAddress)) {
+                        merged[address(signerAddress)] = signature;
+                    }
+                }
+            }
+        }
+        this.signatures = signerKeys.map(
+            (key) => new Uint8Array(merged[address(key.toBase58())] ?? new Uint8Array(64))
+        );
     }
 
     replaceRecentBlockhash(value: string): void {

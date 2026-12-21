@@ -9,6 +9,8 @@ import {
     storeTransactionHistory,
     toTransactionHistoryItem,
 } from '@/extension/storage/transaction-history';
+import { isV2TransactionId } from '@/lib/solana';
+import { V2Transaction } from '@/lib/transaction-v2';
 
 export async function getActiveTransactionHistory(before?: string): Promise<TransactionHistoryPage> {
     const pageSize = 10;
@@ -67,7 +69,30 @@ export async function getActiveTransactionHistoryDetails(signature: string): Pro
     const rpc = await getActiveRpc();
     if (!rpc?.chain) throw new Error('Select an RPC first');
 
-    const response = await new Connection(rpc.url, 'confirmed').getTransaction(signature, {
+    const connection = new Connection(rpc.url, 'confirmed');
+    if (isV2TransactionId(signature)) {
+        const response = await connection.getTransaction(signature, {
+            commitment: 'confirmed',
+            encoding: 'base64',
+            maxSupportedTransactionVersion: 2,
+        });
+        if (!response) throw new Error('Transaction not found');
+        if (!response.meta) throw new Error('Transaction details are unavailable');
+        const wireBytes = Uint8Array.from(atob(response.transaction[0]), (char) => char.charCodeAt(0));
+        const tx = new V2Transaction(wireBytes);
+        const accountKeys = tx.message.staticAccountKeys;
+        const addresses = accountKeys.map((key) => key.toBase58());
+        return {
+            balanceChanges: calculateSolBalanceChanges(
+                addresses,
+                response.meta.preBalances,
+                response.meta.postBalances
+            ),
+            instructionTree: buildInstructionTree(tx, accountKeys, response.meta.innerInstructions ?? []),
+        };
+    }
+
+    const response = await connection.getTransaction(signature, {
         commitment: 'confirmed',
         maxSupportedTransactionVersion: 1,
     });

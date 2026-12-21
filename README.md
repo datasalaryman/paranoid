@@ -59,12 +59,15 @@ Sign Only mode performs no RPC requests. It can sign messages and transactions f
 
 ## Keypairs and vault
 
-Paranoid does not generate a keypair. Create a dedicated development keypair separately, then import either:
+Wallet origin and address type are independent. A generated, JSON-imported, or seed-phrase-imported account can use an Ed25519 public key or a typed signer address.
 
-- a valid 12-word or 24-word English BIP-39 seed phrase; or
-- a 64-byte Solana CLI keypair JSON file.
+Import formats:
 
-Mnemonic import uses the first 32 bytes of the BIP-39 seed, matching the default `solana-keygen` keypair derivation. Paranoid does not support BIP-39 passphrases, derivation-path selection, hardware wallets, private-key export, or key generation.
+- a valid 12-word or 24-word English BIP-39 seed phrase;
+- a 64-byte Solana CLI keypair JSON array for Ed25519; or
+- a typed signer JSON object with `scheme` and `seed` fields. For `ml-dsa-44`, `seed` is an array of 32 byte values. Keep this file private.
+
+Ed25519 mnemonic import uses the first 32 bytes of the BIP-39 seed, matching the default `solana-keygen` keypair derivation. Paranoid does not support BIP-39 passphrases or private-key export.
 
 Before the first import, Paranoid requires a password of at least eight characters. Keypairs and custom RPC URLs are encrypted with AES-256-GCM. The encryption key is derived with PBKDF2-HMAC-SHA-256 using a random salt and 600,000 iterations. Encrypted records are stored in IndexedDB, and the unlocked vault key is kept in browser session storage so the extension worker can restart without immediately locking the wallet.
 

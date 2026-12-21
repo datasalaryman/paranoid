@@ -14,7 +14,10 @@ function resolveExplorerContext(rpc: ActiveRpcSummary | null | undefined): {
     const explorerMainnet = rpc.kind === 'custom' && rpc.explorerMainnet;
     return {
         chain: explorerMainnet ? 'solana:mainnet' : rpc.chain,
-        customRpcUrl: !explorerMainnet && (rpc.kind === 'custom' || rpc.kind === 'localnet') ? rpc.url : undefined,
+        customRpcUrl:
+            !explorerMainnet && (rpc.kind === 'custom' || rpc.kind === 'localnet' || rpc.kind === 'edgenet')
+                ? rpc.url
+                : undefined,
     };
 }
 

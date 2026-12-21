@@ -1,6 +1,8 @@
 import { Keypair } from '@solana/web3.js';
+import type { SignerScheme } from '@/extension/shared/messages';
 import type { SolanaChain } from '@/lib/solana';
 import {
+    ADDRESS_STORE,
     getSetting,
     isLegacyKeypair,
     KEYPAIR_STORE,
@@ -8,6 +10,7 @@ import {
     request,
     SETTINGS_STORE,
     transactionDone,
+    type Ed25519StoredAddress,
     type EncryptedValue,
     type LegacyStoredKeypair,
     type StoredKeypair,
@@ -53,9 +56,10 @@ export async function setupVault(password: string): Promise<void> {
             if (!isLegacyKeypair(stored)) return stored;
             const secretKey = new Uint8Array(stored.secretKey);
             try {
-                Keypair.fromSecretKey(secretKey);
+                await Keypair.fromSecretKey(secretKey);
                 return {
                     name: stored.name,
+                    ...(stored.label !== undefined ? { label: stored.label } : {}),
                     publicKey: stored.publicKey,
                     ...(stored.type ? { type: stored.type } : {}),
                     encryptedSecretKey: await encrypt(key, secretKey, keypairAdditionalData(stored)),
@@ -68,9 +72,21 @@ export async function setupVault(password: string): Promise<void> {
     );
 
     const database = await openDatabase();
-    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
+    const transaction = database.transaction([KEYPAIR_STORE, ADDRESS_STORE, SETTINGS_STORE], 'readwrite');
     const keypairs = transaction.objectStore(KEYPAIR_STORE);
-    migrated.forEach((stored) => keypairs.put(stored));
+    const addresses = transaction.objectStore(ADDRESS_STORE);
+    migrated.forEach((stored) => {
+        keypairs.put(stored);
+        const addressRecord: Ed25519StoredAddress = {
+            name: stored.name,
+            ...(stored.label !== undefined ? { label: stored.label } : {}),
+            address: stored.publicKey,
+            scheme: 'ed25519',
+            keypairName: stored.name,
+            createdAt: stored.createdAt,
+        };
+        addresses.put(addressRecord);
+    });
     transaction.objectStore(SETTINGS_STORE).add({
         key: VAULT_KEY,
         value: {
@@ -199,6 +215,10 @@ export async function decrypt(
 
 export function keypairAdditionalData(stored: { name: string; publicKey: string }): Uint8Array {
     return new TextEncoder().encode(`paranoid-wallet:keypair:${stored.name}:${stored.publicKey}:v1`);
+}
+
+export function addressAdditionalData(stored: { name: string; address: string; scheme: SignerScheme }): Uint8Array {
+    return new TextEncoder().encode(`paranoid-wallet:address:${stored.scheme}:${stored.name}:${stored.address}:v1`);
 }
 
 export function rpcAdditionalData(stored: { id: string; name: string; chain: SolanaChain }): Uint8Array {

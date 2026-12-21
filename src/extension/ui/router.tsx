@@ -5,6 +5,7 @@ import { ToastNotification } from '@/extension/ui/components/ui/toast';
 import { ApprovalPage } from '@/extension/ui/pages/approval/approval-page';
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
 import { GenerateKeypairPage } from '@/extension/ui/pages/keypairs/generate-keypair-page';
+import { GenerateTypedSignerPage } from '@/extension/ui/pages/keypairs/generate-typed-signer-page';
 import { KeypairFilePage } from '@/extension/ui/pages/keypairs/keypair-file-page';
 import { RenameKeypairPage } from '@/extension/ui/pages/keypairs/rename-keypair-page';
 import { SeedPhrasePage } from '@/extension/ui/pages/keypairs/seed-phrase-page';
@@ -89,6 +90,12 @@ const generateKeypairRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/add-keypair/generate',
     component: GenerateKeypairPage,
+});
+
+const generateTypedSignerRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/add-keypair/typed-signer',
+    component: GenerateTypedSignerPage,
 });
 
 const seedPhraseRoute = createRoute({
@@ -188,6 +195,7 @@ const routeTree = rootRoute.addChildren([
     unlockRoute,
     addKeypairRoute,
     generateKeypairRoute,
+    generateTypedSignerRoute,
     seedPhraseRoute,
     keypairFileRoute,
     renameKeypairRoute,
