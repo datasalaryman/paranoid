@@ -1,4 +1,4 @@
-import type { SignerScheme, WalletType } from '@/extension/shared/messages';
+import type { HardwareWalletKind, SignerScheme, WalletType } from '@/extension/shared/messages';
 import { ED25519_SCHEME_ID, getTypedSignerScheme, isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export function truncateAddress(address: string): string;
@@ -23,6 +23,13 @@ export function formatSolChange(lamports: number): string {
     return `${lamports > 0 ? '+' : '-'}${amount} SOL`;
 }
 
+export function formatHardwareWalletName(kind: HardwareWalletKind): string {
+    switch (kind) {
+        case 'unruggable':
+            return 'Unruggable';
+    }
+}
+
 export function formatWalletType(type: WalletType): string {
     switch (type) {
         case 'generated':
@@ -33,6 +40,8 @@ export function formatWalletType(type: WalletType): string {
             return 'Keypair JSON';
         case 'imported':
             return 'Imported';
+        case 'hardware-unruggable':
+            return 'Unruggable';
     }
 }
 

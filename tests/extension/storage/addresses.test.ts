@@ -5,12 +5,16 @@ import { FALCON_512, Keypair, ML_DSA_44, MlDsa44Keypair, PublicKey } from '@sola
 import { setupBackground } from '@/extension/background';
 import { getWalletStatus } from '@/extension/background/wallet';
 import {
+    attachHardwareSignatures,
     clearSigner,
     isGeneratedWalletSigner,
+    isHardwareWalletSigner,
     isTypedWalletSigner,
     signMessageBytes,
 } from '@/extension/shared/signer';
+import { bytesToBase64 } from '@/extension/hardware/unruggable/protocol';
 import {
+    addHardwareAddress,
     addTypedSignerAddressFromSeed,
     generateTypedSignerAddress,
     getActiveAddress,
@@ -199,6 +203,30 @@ describe('decoupled IndexedDB addresses schema and scheme-agnostic typed signers
             expect(await getActiveWalletSigner()).toMatchObject({ source, addressKind: 'typed' });
         });
     }
+
+    test('hardware signers verify typed signatures without storing a seed', async () => {
+        const device = await MlDsa44Keypair.generate();
+        const address = device.signerAddress.toBase58();
+        const input = { address, scheme: 'ml-dsa-44', signerPublicKey: Array.from(device.mlDsaPublicKey) };
+        await expect(
+            addHardwareAddress({ ...input, address: (await Keypair.generate()).publicKey.toBase58() })
+        ).rejects.toThrow('address mismatch');
+        const stored = await addHardwareAddress(input);
+        expect(stored).not.toHaveProperty('encryptedSeed');
+        expect(await getActiveAddress()).toMatchObject({ address, scheme: input.scheme, type: 'hardware-unruggable' });
+        const signer = await getActiveWalletSigner();
+        if (!signer || !isHardwareWalletSigner(signer) || !isTypedWalletSigner(signer))
+            throw new Error('Expected typed hardware signer');
+        expect(signer).not.toHaveProperty('seed');
+        const message = new Uint8Array([4, 5]);
+        const signature = await device.signBytes(message);
+        const signatures = [bytesToBase64(signature)];
+        await expect(attachHardwareSignatures(signer, [new Uint8Array([6])], signatures)).rejects.toThrow('invalid');
+        const signed = await attachHardwareSignatures(signer, [message], signatures);
+        expect(await signMessageBytes(message, signed)).toEqual(signature);
+        clearSigner(signed);
+        await expect(signMessageBytes(message, signed)).rejects.toThrow('Missing verified');
+    });
 
     test('supports additional registered signature schemes in IndexedDB without storage changes', async () => {
         const unregister = registerTypedSignerScheme(

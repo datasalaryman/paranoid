@@ -1,10 +1,11 @@
 import { createSignerFromKeyPair } from '@solana/kit';
 import { PublicKey } from '@solana/web3.js';
-import type { SignerScheme, TypedSignerSchemeId, WalletType } from '@/extension/shared/messages';
+import type { HardwareWalletMetadata, SignerScheme, TypedSignerSchemeId, WalletType } from '@/extension/shared/messages';
 import { signerFromSecretKey, signerFromTypedSeed, type WalletSigner } from '@/extension/shared/signer';
 import {
     ADDRESS_STORE,
     isGeneratedKeypair,
+    isHardwareAddress,
     isLegacyKeypair,
     isTypedSignerAddress,
     KEYPAIR_STORE,
@@ -14,6 +15,7 @@ import {
     SETTINGS_STORE,
     TRANSACTION_HISTORY_STORE,
     transactionDone,
+    type HardwareStoredAddress,
     type LegacyStoredKeypair,
     type StoredAddress,
     type StoredKeypair,
@@ -34,6 +36,7 @@ import { bytesEqual } from '@/lib/util';
 
 export type {
     Ed25519StoredAddress,
+    HardwareStoredAddress,
     StoredAddress,
     TypedSignerKeyType,
     TypedSignerStoredAddress,
@@ -54,6 +57,7 @@ export interface StoredAccount {
     createdAt: number;
     bump?: number;
     signerPublicKeyLength?: number;
+    hardware?: HardwareWalletMetadata;
 }
 
 const COLORS = [
@@ -136,6 +140,29 @@ function toStoredAccountFromTypedSigner(stored: TypedSignerStoredAddress): Store
     };
 }
 
+function hardwareMetadata(stored: HardwareStoredAddress): HardwareWalletMetadata {
+    return {
+        kind: 'unruggable',
+        ...(stored.deviceMac !== undefined ? { deviceMac: stored.deviceMac } : {}),
+        ...(stored.boardProfile !== undefined ? { boardProfile: stored.boardProfile } : {}),
+        ...(stored.transport !== undefined ? { transport: stored.transport } : {}),
+    };
+}
+
+function toStoredAccountFromHardware(stored: HardwareStoredAddress): StoredAccount {
+    return {
+        name: stored.name,
+        ...(stored.label !== undefined ? { label: stored.label } : {}),
+        address: stored.address,
+        publicKey: stored.address,
+        scheme: stored.scheme,
+        ...(isTypedSignerAddress(stored) ? { bump: stored.bump, signerPublicKeyLength: stored.publicKey.length } : {}),
+        type: stored.type,
+        createdAt: stored.createdAt,
+        hardware: hardwareMetadata(stored),
+    };
+}
+
 export async function listAddresses(): Promise<StoredAccount[]> {
     const database = await openDatabase();
     const transaction = database.transaction([ADDRESS_STORE, KEYPAIR_STORE]);
@@ -150,6 +177,11 @@ export async function listAddresses(): Promise<StoredAccount[]> {
     const seen = new Set<string>();
 
     for (const stored of addresses) {
+        if (isHardwareAddress(stored)) {
+            accounts.push(toStoredAccountFromHardware(stored));
+            seen.add(stored.name);
+            continue;
+        }
         if (isTypedSignerAddress(stored)) {
             accounts.push(toStoredAccountFromTypedSigner(stored));
             seen.add(stored.name);
@@ -167,6 +199,93 @@ export async function listAddresses(): Promise<StoredAccount[]> {
     }
 
     return accounts.sort((left, right) => left.createdAt - right.createdAt);
+}
+
+async function hardwareAddressDetails(address: PublicKey, scheme: SignerScheme, publicKey?: number[]) {
+    if (scheme === 'ed25519') return { scheme: 'ed25519' as const };
+    const descriptor = getTypedSignerScheme(scheme);
+    if (
+        !Array.isArray(publicKey) ||
+        publicKey.length !== descriptor.publicKeyLength ||
+        !publicKey.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    ) {
+        throw new Error('Invalid typed hardware signer public key');
+    }
+    const bytes = new Uint8Array(publicKey);
+    const [derived, bump] = await descriptor.deriveAddress(bytes);
+    if (!derived.equals(address)) throw new Error('Hardware signer address mismatch');
+    return { scheme, bump, publicKey: Array.from(bytes) };
+}
+
+export async function addHardwareAddress(input: {
+    address: string;
+    scheme?: SignerScheme;
+    signerPublicKey?: number[];
+    label?: string;
+    deviceMac?: string;
+    boardProfile?: string;
+    transport?: 'usb' | 'ble';
+}): Promise<HardwareStoredAddress> {
+    requireUnlockedVault();
+    const parsedKey = new PublicKey(input.address.trim());
+    const normalizedAddress = parsedKey.toBase58();
+    const details = await hardwareAddressDetails(parsedKey, input.scheme ?? 'ed25519', input.signerPublicKey);
+    const trimmedLabel = input.label?.trim();
+    if (trimmedLabel && trimmedLabel.length > 40) {
+        throw new Error('Keypair labels must be 40 characters or fewer');
+    }
+    const database = await openDatabase();
+    try {
+        const transaction = database.transaction([ADDRESS_STORE, KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
+        const addressStore = transaction.objectStore(ADDRESS_STORE);
+        const keypairStore = transaction.objectStore(KEYPAIR_STORE);
+        const settings = transaction.objectStore(SETTINGS_STORE);
+        const [allAddresses, allKeypairs] = await Promise.all([
+            request<StoredAddress[]>(addressStore.getAll()),
+            request<Array<StoredKeypair | LegacyStoredKeypair>>(keypairStore.getAll()),
+        ]);
+
+        const existingHardware = allAddresses.find(
+            (record): record is HardwareStoredAddress =>
+                isHardwareAddress(record) && record.address === normalizedAddress
+        );
+
+        let stored: HardwareStoredAddress;
+        if (existingHardware) {
+            if (existingHardware.scheme !== details.scheme) throw new Error('Hardware signer scheme mismatch');
+            stored = {
+                ...existingHardware,
+                ...(trimmedLabel ? { label: trimmedLabel } : {}),
+                ...(input.deviceMac ? { deviceMac: input.deviceMac } : {}),
+                ...(input.boardProfile ? { boardProfile: input.boardProfile } : {}),
+                ...(input.transport ? { transport: input.transport } : {}),
+            };
+            addressStore.put(stored);
+        } else {
+            const existingNames = new Set([
+                ...allAddresses.map(({ name }) => name),
+                ...allKeypairs.map(({ name }) => name),
+            ]);
+            stored = {
+                name: createAccountName(existingNames),
+                label: trimmedLabel || 'Unruggable',
+                address: normalizedAddress,
+                ...details,
+                type: 'hardware-unruggable',
+                createdAt: Date.now(),
+                ...(input.deviceMac ? { deviceMac: input.deviceMac } : {}),
+                ...(input.boardProfile ? { boardProfile: input.boardProfile } : {}),
+                ...(input.transport ? { transport: input.transport } : {}),
+            };
+            addressStore.add(stored);
+        }
+        settings.put({ key: ACTIVE_ADDRESS_KEY, value: stored.name });
+        settings.put({ key: ACTIVE_KEYPAIR_KEY, value: stored.name });
+        await transactionDone(transaction);
+        return stored;
+    } finally {
+        database.close();
+    }
 }
 
 export async function generateTypedSignerAddress(scheme: TypedSignerSchemeId): Promise<TypedSignerStoredAddress> {
@@ -236,6 +355,7 @@ export async function getActiveAddress(): Promise<StoredAccount | null> {
     const resolved = await resolveActiveRecord();
     if (!resolved) return null;
     if (resolved.kind === 'typed-signer') return toStoredAccountFromTypedSigner(resolved.addressRecord);
+    if (resolved.kind === 'hardware') return toStoredAccountFromHardware(resolved.addressRecord);
     return toStoredAccountFromKeypair(resolved.keypair, resolved.addressRecord);
 }
 
@@ -244,6 +364,28 @@ export async function getActiveWalletSigner(): Promise<WalletSigner | null> {
     const resolved = await resolveActiveRecord();
     if (!resolved) return null;
     const key = requireUnlockedVault();
+
+    if (resolved.kind === 'hardware') {
+        const stored = resolved.addressRecord;
+        const address = new PublicKey(stored.address);
+        const hardware = {
+            source: 'hardware' as const,
+            publicKey: address,
+            ...hardwareMetadata(stored),
+        };
+        if (!isTypedSignerAddress(stored)) return { ...hardware, addressKind: 'ed25519' };
+        const details = await hardwareAddressDetails(address, stored.scheme, stored.publicKey);
+        if (details.bump !== stored.bump) throw new Error('Hardware signer bump mismatch');
+        return {
+            ...hardware,
+            addressKind: 'typed',
+            address,
+            scheme: stored.scheme,
+            bump: stored.bump,
+            wireId: getTypedSignerScheme(stored.scheme).wireId,
+            signerPublicKey: new Uint8Array(stored.publicKey),
+        };
+    }
 
     if (resolved.kind === 'typed-signer') {
         const stored = resolved.addressRecord;
@@ -371,7 +513,12 @@ export async function removeAddress(name: string): Promise<void> {
     const removedAddress = addressRecord?.address ?? keypairRecord!.publicKey;
     if (addressRecord) addressStore.delete(name);
     if (keypairRecord) keypairStore.delete(name);
-    if (addressRecord && !isTypedSignerAddress(addressRecord) && addressRecord.keypairName !== name) {
+    if (
+        addressRecord &&
+        !isTypedSignerAddress(addressRecord) &&
+        !isHardwareAddress(addressRecord) &&
+        addressRecord.keypairName !== name
+    ) {
         keypairStore.delete(addressRecord.keypairName);
     }
 
@@ -413,6 +560,7 @@ export async function removeAddress(name: string): Promise<void> {
 
 type ResolvedActiveRecord =
     | { kind: 'typed-signer'; addressRecord: TypedSignerStoredAddress }
+    | { kind: 'hardware'; addressRecord: HardwareStoredAddress }
     | { kind: 'ed25519'; keypair: StoredKeypair; addressRecord?: StoredAddress };
 
 async function resolveActiveRecord(): Promise<ResolvedActiveRecord | null> {
@@ -437,6 +585,9 @@ async function resolveActiveRecord(): Promise<ResolvedActiveRecord | null> {
         if (!name) return null;
         const addressRecord = addressesByName.get(name);
         if (addressRecord) {
+            if (isHardwareAddress(addressRecord)) {
+                return { kind: 'hardware', addressRecord };
+            }
             if (isTypedSignerAddress(addressRecord)) {
                 return { kind: 'typed-signer', addressRecord };
             }
