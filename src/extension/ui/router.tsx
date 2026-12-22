@@ -22,6 +22,7 @@ import { SavedTransactionsPage } from '@/extension/ui/pages/saved-transactions/s
 import { TransactionHistoryDetailPage } from '@/extension/ui/pages/transaction-history/transaction-history-detail-page';
 import { TransactionHistoryPageView } from '@/extension/ui/pages/transaction-history/transaction-history-page';
 import { SendSolPage } from '@/extension/ui/pages/wallet/send-sol-page';
+import { StakeSolPage } from '@/extension/ui/pages/wallet/stake-sol-page';
 import { WalletPage } from '@/extension/ui/pages/wallet/wallet-page';
 
 const backgroundKeepaliveIntervalMs = 20_000;
@@ -189,6 +190,12 @@ const sendSolRoute = createRoute({
     component: SendSolPage,
 });
 
+const stakeSolRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/stake-sol',
+    component: StakeSolPage,
+});
+
 const savedTransactionsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/saved-transactions',
@@ -237,6 +244,7 @@ const routeTree = rootRoute.addChildren([
     hardwareLedgerRoute,
     approvalRoute,
     sendSolRoute,
+    stakeSolRoute,
     savedTransactionsRoute,
     savedTransactionRoute,
     transactionHistoryRoute,

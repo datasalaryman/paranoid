@@ -20,6 +20,7 @@ import {
     getActiveTransactionHistoryDetails,
 } from '@/extension/background/transaction-history';
 import { getWalletStatus, sendSol } from '@/extension/background/wallet';
+import { stakeAccounts, stakeLimits, stakeSol } from '@/extension/background/staking';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
 import {
     addHardwareAddress,
@@ -91,6 +92,15 @@ export function createMessageListener() {
                 });
             }
 
+            case 'wallet:stake-limits':
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, () => stakeLimits(message));
+            case 'wallet:stake-accounts':
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, () => stakeAccounts(message));
+            case 'wallet:stake-sol':
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, () => stakeSol(message));
             case 'wallet:send-sol':
                 if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
                 return replyAsync(sendResponse, () => sendSol(message));
