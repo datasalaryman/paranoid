@@ -1,13 +1,8 @@
-import {
-    Connection,
-    Keypair,
-    PublicKey,
-    Transaction,
-    VersionedTransaction,
-    type ParsedInnerInstruction,
-} from '@solana/web3.js';
+import { signBytes } from '@solana/kit';
+import { Connection, PublicKey, Transaction, VersionedTransaction, type ParsedInnerInstruction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import type { InstructionTreeNode, SolBalanceChange, TransactionReview } from '@/extension/shared/messages';
+import { isGeneratedWalletSigner, type WalletSigner } from '@/extension/shared/signer';
 import type { ActiveRpc } from '@/extension/storage/rpcs';
 import { deserializeTransaction } from '@/lib/solana';
 import { V1Transaction } from '@/lib/transaction-v1';
@@ -30,9 +25,25 @@ export function serialize(transaction: Transaction | VersionedTransaction): Uint
         : transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
 }
 
-export async function sign(transaction: Transaction | VersionedTransaction, keypair: Keypair): Promise<void> {
-    if ('version' in transaction) await transaction.sign([keypair]);
-    else transaction.partialSign(keypair);
+export async function sign(transaction: Transaction | VersionedTransaction, signer: WalletSigner): Promise<void> {
+    if (isGeneratedWalletSigner(signer)) {
+        if (transaction instanceof V1Transaction) {
+            await transaction.signWithKeyPairs([signer.keyPair]);
+        } else if ('version' in transaction) {
+            const signature = new Uint8Array(
+                await signBytes(signer.keyPair.privateKey, transaction.message.serialize())
+            );
+            transaction.addSignature(signer.publicKey, signature);
+        } else {
+            const signature = new Uint8Array(
+                await signBytes(signer.keyPair.privateKey, transaction.serializeMessage())
+            );
+            transaction.addSignature(signer.publicKey, signature as unknown as Buffer);
+        }
+        return;
+    }
+    if ('version' in transaction) await transaction.sign([signer]);
+    else transaction.partialSign(signer);
 }
 
 export function recentBlockhash(transaction: Transaction | VersionedTransaction): string {

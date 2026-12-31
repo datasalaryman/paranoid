@@ -4,6 +4,7 @@ import { ErrorView } from '@/extension/ui/components/blocks/error-view';
 import { ToastNotification } from '@/extension/ui/components/ui/toast';
 import { ApprovalPage } from '@/extension/ui/pages/approval/approval-page';
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
+import { GenerateKeypairPage } from '@/extension/ui/pages/keypairs/generate-keypair-page';
 import { KeypairFilePage } from '@/extension/ui/pages/keypairs/keypair-file-page';
 import { RenameKeypairPage } from '@/extension/ui/pages/keypairs/rename-keypair-page';
 import { SeedPhrasePage } from '@/extension/ui/pages/keypairs/seed-phrase-page';
@@ -82,6 +83,12 @@ const addKeypairRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/add-keypair',
     component: AddKeypairPage,
+});
+
+const generateKeypairRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/add-keypair/generate',
+    component: GenerateKeypairPage,
 });
 
 const seedPhraseRoute = createRoute({
@@ -180,6 +187,7 @@ const routeTree = rootRoute.addChildren([
     createPasswordRoute,
     unlockRoute,
     addKeypairRoute,
+    generateKeypairRoute,
     seedPhraseRoute,
     keypairFileRoute,
     renameKeypairRoute,

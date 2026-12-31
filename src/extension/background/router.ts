@@ -21,7 +21,7 @@ import {
 } from '@/extension/background/transaction-history';
 import { getWalletStatus, sendSol } from '@/extension/background/wallet';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
-import { addKeypair, removeKeypair, renameKeypair, selectKeypair } from '@/extension/storage/keypairs';
+import { addKeypair, generateKeypair, removeKeypair, renameKeypair, selectKeypair } from '@/extension/storage/keypairs';
 import { addRpc, getRpc, removeRpc, selectRpc, setRpcExplorerMainnet, updateRpc } from '@/extension/storage/rpcs';
 import { getVaultStatus, refreshVaultSession, setupVault, unlockVault } from '@/extension/storage/vault';
 
@@ -128,11 +128,19 @@ export function createMessageListener() {
                 return replyAsync(sendResponse, async () => {
                     const secretKey = new Uint8Array(message.secretKey);
                     try {
-                        const { name, publicKey } = await addKeypair(secretKey);
-                        return { name, publicKey };
+                        const { name, publicKey, type } = await addKeypair(secretKey, message.keypairType);
+                        return { name, publicKey, type };
                     } finally {
                         secretKey.fill(0);
                     }
+                });
+            }
+
+            case 'wallet:generate': {
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, async () => {
+                    const { name, publicKey, type } = await generateKeypair();
+                    return { name, publicKey, type };
                 });
             }
 

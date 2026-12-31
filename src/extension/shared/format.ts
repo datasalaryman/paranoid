@@ -1,3 +1,5 @@
+import type { WalletType } from '@/extension/shared/messages';
+
 export function truncateAddress(address: string): string;
 export function truncateAddress(address: string | undefined): string;
 export function truncateAddress(address: string | undefined): string {
@@ -18,4 +20,17 @@ export function formatSolChange(lamports: number): string {
     if (lamports === 0) return 'No change';
     const amount = (Math.abs(lamports) / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 9 });
     return `${lamports > 0 ? '+' : '-'}${amount} SOL`;
+}
+
+export function formatWalletType(type: WalletType): string {
+    switch (type) {
+        case 'generated':
+            return 'Generated';
+        case 'seed-phrase':
+            return 'Seed phrase';
+        case 'keypair-file':
+            return 'Keypair JSON';
+        case 'imported':
+            return 'Imported';
+    }
 }

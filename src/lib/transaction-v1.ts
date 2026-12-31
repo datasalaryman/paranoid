@@ -106,12 +106,16 @@ export class V1Transaction extends VersionedTransaction {
         return new Uint8Array(getTransactionEncoder().encode(this.#asKitTransaction()));
     }
 
-    override async sign(signers: Signer[]): Promise<void> {
-        const keys = await Promise.all(signers.map((signer) => createKeyPairFromBytes(signer.secretKey)));
+    async signWithKeyPairs(keys: CryptoKeyPair[]): Promise<void> {
         const signed = await partiallySignTransaction(keys, this.#asKitTransaction());
         this.signatures = this.message.staticAccountKeys
             .slice(0, this.message.header.numRequiredSignatures)
             .map((key) => new Uint8Array(signed.signatures[address(key.toBase58())] ?? new Uint8Array(64)));
+    }
+
+    override async sign(signers: Signer[]): Promise<void> {
+        const keys = await Promise.all(signers.map((signer) => createKeyPairFromBytes(signer.secretKey)));
+        await this.signWithKeyPairs(keys);
     }
 
     replaceRecentBlockhash(value: string): void {

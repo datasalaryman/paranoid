@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
+import { formatWalletType } from '@/extension/shared/format';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 import { ErrorView } from '@/extension/ui/components/blocks/error-view';
 import { WalletFrame } from '@/extension/ui/components/blocks/wallet-frame';
@@ -72,7 +73,23 @@ export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
                     onChange={(event) => setLabel(event.target.value)}
                     autoFocus
                 />
-                {wallet && <p className={`${panelClassName} truncate text-xs text-[#b7c8ba]`}>{wallet.publicKey}</p>}
+                {wallet && (
+                    <div className={`${panelClassName} space-y-1 text-xs text-[#b7c8ba]`}>
+                        <p className="m-0 text-[10px] tracking-[0.08em] text-[#68f58a] uppercase">
+                            {formatWalletType(wallet.type)}
+                        </p>
+                        <p className="m-0 truncate font-mono">{wallet.publicKey}</p>
+                    </div>
+                )}
+                {wallet?.type === 'generated' && (
+                    <div className="my-[1em] rounded-[6px] border border-[#5c4b23] bg-[#1e1a10] p-[14px] text-xs leading-relaxed text-[#e7d6a8]">
+                        <p className="m-0 font-semibold text-[#ffce73]">No recovery available</p>
+                        <p className="mt-1 mb-0">
+                            Since this keypair was generated in Paranoid, you cannot recover the keypair JSON or seed
+                            phrase for your security.
+                        </p>
+                    </div>
+                )}
                 {rename.isError && <p className={errorClassName}>{errorMessage(rename.error)}</p>}
                 <button
                     className={`${buttonClassName} mt-4 w-full`}
@@ -85,7 +102,9 @@ export function RenameKeypairPage({ keypairName }: { keypairName: string }) {
             <section className="mt-8 border-t border-[#36433a] pt-5">
                 <h2 className="m-0 text-sm font-bold text-[#ff8f8f]">Remove keypair</h2>
                 <p className="my-3 text-xs leading-normal text-[#b7c8ba]">
-                    This permanently removes the encrypted keypair and its saved transactions from this browser.
+                    {wallet?.type === 'generated'
+                        ? 'This permanently removes the generated keypair and its saved transactions from this browser. Because it cannot be recovered as a keypair JSON or seed phrase, removing it permanently deletes access to this account.'
+                        : 'This permanently removes the encrypted keypair and its saved transactions from this browser.'}
                 </p>
                 {remove.isError && <p className={errorClassName}>{errorMessage(remove.error)}</p>}
                 {confirmingRemoval ? (

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { truncateAddress } from '@/extension/shared/format';
+import { formatWalletType, truncateAddress } from '@/extension/shared/format';
 import type { ActiveRpcSummary, RpcSummary, WalletSummary } from '@/extension/shared/messages';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 import { SolanaIdentifierActions } from '@/extension/ui/components/blocks/solana-identifier-actions';
@@ -161,7 +161,10 @@ function KeypairSelectorRow({
                     onClick={onSelect}
                 >
                     <span className="block truncate font-semibold">{wallet.label}</span>
-                    {active && <span className="mt-1 block text-[10px] tracking-[0.08em] uppercase">Active</span>}
+                    <div className="mt-1 flex items-center gap-2 text-[10px] tracking-[0.08em] uppercase">
+                        {active && <span>Active</span>}
+                        <span className="text-[#829486]">{formatWalletType(wallet.type)}</span>
+                    </div>
                 </button>
                 <div className="mt-1 flex items-center gap-1 text-xs text-[#829486]">
                     <span className="font-mono" title={wallet.publicKey}>

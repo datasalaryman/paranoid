@@ -57,6 +57,7 @@ export async function setupVault(password: string): Promise<void> {
                 return {
                     name: stored.name,
                     publicKey: stored.publicKey,
+                    ...(stored.type ? { type: stored.type } : {}),
                     encryptedSecretKey: await encrypt(key, secretKey, keypairAdditionalData(stored)),
                     createdAt: stored.createdAt,
                 };
@@ -212,7 +213,7 @@ function lockVaultIfIdle(): void {
     if (unlockedVaultKey && vaultLastUsedAt > 0 && Date.now() - vaultLastUsedAt >= VAULT_IDLE_TIMEOUT_MS) lockVault();
 }
 
-function lockVault(): void {
+export function lockVault(): void {
     unlockedVaultKey = null;
     vaultLastUsedAt = 0;
     void chrome.storage.session.remove([VAULT_SESSION_KEY, VAULT_SESSION_LAST_USED_KEY]).catch(() => undefined);

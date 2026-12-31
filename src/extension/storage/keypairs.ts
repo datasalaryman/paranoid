@@ -1,6 +1,8 @@
-import { Keypair } from '@solana/web3.js';
-import { signerFromSecretKey } from '@/extension/shared/signer';
+import { createSignerFromKeyPair, generateKeyPairSigner } from '@solana/kit';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import { signerFromSecretKey, type WalletSigner } from '@/extension/shared/signer';
 import {
+    isGeneratedKeypair,
     isLegacyKeypair,
     KEYPAIR_STORE,
     openDatabase,
@@ -9,6 +11,9 @@ import {
     SETTINGS_STORE,
     TRANSACTION_HISTORY_STORE,
     transactionDone,
+    type EncryptedStoredKeypair,
+    type GeneratedStoredKeypair,
+    type ImportedKeypairType,
     type LegacyStoredKeypair,
     type StoredKeypair,
 } from '@/extension/storage/database';
@@ -21,7 +26,13 @@ import {
     touchVault,
 } from '@/extension/storage/vault';
 
-export type { StoredKeypair } from '@/extension/storage/database';
+export type {
+    EncryptedStoredKeypair,
+    GeneratedStoredKeypair,
+    ImportedKeypairType,
+    KeypairType,
+    StoredKeypair,
+} from '@/extension/storage/database';
 
 const ACTIVE_KEY = 'activeKeypair';
 
@@ -64,8 +75,11 @@ export async function listKeypairs(): Promise<StoredKeypair[]> {
     return keypairs.filter((stored): stored is StoredKeypair => !isLegacyKeypair(stored));
 }
 
-export async function addKeypair(secretKey: Uint8Array): Promise<StoredKeypair> {
+export async function addKeypair(secretKey: Uint8Array, type: ImportedKeypairType): Promise<EncryptedStoredKeypair> {
     const key = requireUnlockedVault();
+    if (type !== 'seed-phrase' && type !== 'keypair-file') {
+        throw new Error('Unsupported keypair import type');
+    }
     const keypair = Keypair.fromSecretKey(secretKey);
     const existingNames = new Set((await readAllKeypairs()).map(({ name }) => name));
     const metadata = {
@@ -73,17 +87,27 @@ export async function addKeypair(secretKey: Uint8Array): Promise<StoredKeypair> 
         publicKey: keypair.publicKey.toBase58(),
         createdAt: Date.now(),
     };
-    const stored: StoredKeypair = {
+    const stored: EncryptedStoredKeypair = {
         ...metadata,
+        type,
         encryptedSecretKey: await encrypt(key, keypair.secretKey, keypairAdditionalData(metadata)),
     };
-    const database = await openDatabase();
-    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
-    const store = transaction.objectStore(KEYPAIR_STORE);
-    store.add(stored);
-    transaction.objectStore(SETTINGS_STORE).put({ key: ACTIVE_KEY, value: stored.name });
-    await transactionDone(transaction);
-    database.close();
+    await saveStoredKeypair(stored);
+    return stored;
+}
+
+export async function generateKeypair(): Promise<GeneratedStoredKeypair> {
+    requireUnlockedVault();
+    const signer = await generateKeyPairSigner();
+    const existingNames = new Set((await readAllKeypairs()).map(({ name }) => name));
+    const stored: GeneratedStoredKeypair = {
+        name: createKeypairName(existingNames),
+        publicKey: signer.address,
+        type: 'generated',
+        keyPair: signer.keyPair,
+        createdAt: Date.now(),
+    };
+    await saveStoredKeypair(stored);
     return stored;
 }
 
@@ -104,13 +128,24 @@ export async function getActiveKeypair(): Promise<StoredKeypair | null> {
     return fallback;
 }
 
-export async function getActiveSigner(): Promise<Keypair | null> {
+export async function getActiveSigner(): Promise<WalletSigner | null> {
     await restoreVaultSession();
     const stored = await getActiveKeypair();
     if (!stored) return null;
-    const plaintext = await decrypt(requireUnlockedVault(), stored.encryptedSecretKey, keypairAdditionalData(stored));
+    const key = requireUnlockedVault();
+    if (isGeneratedKeypair(stored)) {
+        const signer = await createSignerFromKeyPair(stored.keyPair);
+        if (signer.address !== stored.publicKey) throw new Error('Stored keypair public key mismatch');
+        return {
+            source: 'generated',
+            addressKind: 'ed25519',
+            publicKey: new PublicKey(signer.address),
+            keyPair: signer.keyPair,
+        };
+    }
+    const plaintext = await decrypt(key, stored.encryptedSecretKey, keypairAdditionalData(stored));
     try {
-        return signerFromSecretKey(plaintext);
+        return signerFromSecretKey(plaintext, stored.type);
     } finally {
         plaintext.fill(0);
     }
@@ -188,6 +223,16 @@ export async function removeKeypair(name: string): Promise<void> {
         });
     }
 
+    await transactionDone(transaction);
+    database.close();
+}
+
+async function saveStoredKeypair(stored: StoredKeypair): Promise<void> {
+    const database = await openDatabase();
+    const transaction = database.transaction([KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
+    const store = transaction.objectStore(KEYPAIR_STORE);
+    store.add(stored);
+    transaction.objectStore(SETTINGS_STORE).put({ key: ACTIVE_KEY, value: stored.name });
     await transactionDone(transaction);
     database.close();
 }

@@ -79,7 +79,20 @@ export function WalletPage() {
                     )}
                 </div>
             )}
-            <p className={warningClassName}>Keypairs and custom RPC URLs are encrypted at rest.</p>
+            {active?.type === 'generated' && (
+                <div className="my-[1em] rounded-[6px] border border-[#5c4b23] bg-[#1e1a10] p-[14px] text-xs leading-relaxed text-[#e7d6a8]">
+                    <p className="m-0 font-semibold text-[#ffce73]">Generated Ed25519 keypair</p>
+                    <p className="mt-1 mb-0">
+                        Since this keypair was generated in Paranoid, you cannot recover the keypair JSON or seed phrase
+                        for your security.
+                    </p>
+                </div>
+            )}
+            <p className={warningClassName}>
+                {active?.type === 'generated'
+                    ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
+                    : 'Keypairs and custom RPC URLs are encrypted at rest.'}
+            </p>
         </WalletFrame>
     );
 }
