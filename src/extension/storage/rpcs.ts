@@ -64,6 +64,13 @@ const BUILT_IN_RPCS: ActiveRpc[] = [
         url: 'http://127.0.0.1:8899',
     },
     {
+        id: 'edgenet',
+        name: 'Edgenet',
+        kind: 'edgenet',
+        chain: 'solana:edgenet',
+        url: 'https://edgenet.solana.com',
+    },
+    {
         id: 'devnet',
         name: 'Devnet',
         kind: 'devnet',

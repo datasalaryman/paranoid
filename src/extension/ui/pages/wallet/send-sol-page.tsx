@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Navigate } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
-import { formatBalance } from '@/extension/shared/format';
+import { formatBalance, formatSignerScheme } from '@/extension/shared/format';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 import { parseSolAmount, validateSolRecipient } from '@/extension/shared/send-sol';
 import { SolanaIdentifierActions } from '@/extension/ui/components/blocks/solana-identifier-actions';
@@ -18,16 +18,24 @@ import {
 } from '@/extension/ui/components/ui/styles';
 import { showToast } from '@/extension/ui/components/ui/toast';
 import { useSavedTransactions, useWalletStatus } from '@/extension/ui/queries';
+import { isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export function SendSolPage() {
     const queryClient = useQueryClient();
     const [recipient, setRecipient] = useState('');
     const [amount, setAmount] = useState('');
+    const [allowOffCurve, setAllowOffCurve] = useState(false);
     const [errors, setErrors] = useState<{ recipient?: string; amount?: string }>({});
     const status = useWalletStatus();
     const active = status.data?.active;
     const rpc = status.data?.activeRpc;
     const savedTransactions = useSavedTransactions(active?.publicKey, rpc?.id);
+    const activeIsTypedSigner = isTypedSignerSchemeId(active?.scheme);
+    const knownTypedRecipient = status.data?.wallets.find(
+        (wallet) => isTypedSignerSchemeId(wallet.scheme) && wallet.publicKey === recipient.trim()
+    );
+    const isKnownTypedSigner = Boolean(knownTypedRecipient);
+    const effectiveAllowOffCurve = allowOffCurve || isKnownTypedSigner;
     const send = useMutation({
         mutationFn: () =>
             sendMessage<{ signature: string }>({
@@ -36,6 +44,7 @@ export function SendSolPage() {
                 amount: amount.trim(),
                 publicKey: active?.publicKey,
                 rpcId: rpc?.id,
+                allowOffCurve: effectiveAllowOffCurve,
             }),
         onSuccess: () => {
             setAmount('');
@@ -49,7 +58,7 @@ export function SendSolPage() {
         if (send.isPending) return;
         const nextErrors: typeof errors = {};
         try {
-            validateSolRecipient(recipient);
+            validateSolRecipient(recipient, { allowOffCurve: effectiveAllowOffCurve });
         } catch (error) {
             nextErrors.recipient = errorMessage(error);
         }
@@ -77,6 +86,11 @@ export function SendSolPage() {
                 From: <span className="break-all font-mono text-xs">{active?.publicKey ?? 'Loading...'}</span>
                 <span className="mt-2 block text-xs text-[#b7c8ba]">RPC: {rpc?.name}</span>
                 <span className="mt-2 block text-xs">Balance: {formatBalance(status.data?.balance)}</span>
+                {activeIsTypedSigner && (
+                    <span className="mt-2 block text-xs text-[#68f58a]">
+                        {formatSignerScheme(active?.scheme)} typed signer: sends a v2 transaction.
+                    </span>
+                )}
             </p>
             <form onSubmit={submit} noValidate className="grid gap-3">
                 <label htmlFor="sol-recipient" className={labelClassName}>
@@ -102,6 +116,22 @@ export function SendSolPage() {
                         {errors.recipient}
                     </p>
                 )}
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#b7c8ba]">
+                    <input
+                        type="checkbox"
+                        checked={effectiveAllowOffCurve}
+                        disabled={send.isPending || isKnownTypedSigner}
+                        onChange={(event) => {
+                            setAllowOffCurve(event.target.checked);
+                            setErrors({ ...errors, recipient: undefined });
+                        }}
+                    />
+                    <span>
+                        {knownTypedRecipient
+                            ? `Recipient is one of your ${formatSignerScheme(knownTypedRecipient.scheme)} typed signer addresses (off-curve)`
+                            : 'Allow off-curve address (typed signer / PDA)'}
+                    </span>
+                </label>
                 <label htmlFor="sol-amount" className={labelClassName}>
                     Amount in SOL
                 </label>

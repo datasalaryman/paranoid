@@ -1,9 +1,11 @@
 import type { ImportedSource, LocalSource } from '@/extension/shared/signer';
+import type { SignerScheme, TypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export const DATABASE_NAME = 'paranoid-wallet';
-export const DATABASE_VERSION = 5;
+export const DATABASE_VERSION = 6;
 
 export const KEYPAIR_STORE = 'keypairs';
+export const ADDRESS_STORE = 'addresses';
 export const RPC_STORE = 'rpcs';
 export const SETTINGS_STORE = 'settings';
 export const SAVED_TRANSACTIONS_STORE = 'savedTransactions';
@@ -16,6 +18,7 @@ export interface EncryptedValue {
 
 export type ImportedKeypairType = ImportedSource;
 export type KeypairType = LocalSource;
+export type TypedSignerKeyType = LocalSource;
 
 interface StoredKeypairBase {
     name: string;
@@ -43,6 +46,34 @@ export interface LegacyStoredKeypair extends StoredKeypairBase {
     keyPair?: never;
 }
 
+interface StoredAddressBase {
+    name: string;
+    label?: string;
+    /** 32-byte base58 Solana address (for Ed25519 this equals the public key; for typed signers this is the off-curve PDA). */
+    address: string;
+    scheme: SignerScheme;
+    createdAt: number;
+}
+
+export interface Ed25519StoredAddress extends StoredAddressBase {
+    scheme: 'ed25519';
+    /** Foreign key referencing the Ed25519 keypair in KEYPAIR_STORE. */
+    keypairName: string;
+}
+
+export interface TypedSignerStoredAddress extends StoredAddressBase {
+    scheme: TypedSignerSchemeId;
+    type: TypedSignerKeyType;
+    /** Canonical System Program PDA bump used to derive `address`. */
+    bump: number;
+    /** Encoded public key bytes for `scheme`, decoupled from the 32-byte Solana `address`. */
+    publicKey: number[];
+    /** AES-GCM encrypted secret seed used to derive the typed signer keypair under `scheme`. */
+    encryptedSeed: EncryptedValue;
+}
+
+export type StoredAddress = Ed25519StoredAddress | TypedSignerStoredAddress;
+
 export function isLegacyKeypair(stored: StoredKeypair | LegacyStoredKeypair): stored is LegacyStoredKeypair {
     return 'secretKey' in stored;
 }
@@ -51,28 +82,60 @@ export function isGeneratedKeypair(stored: StoredKeypair | LegacyStoredKeypair):
     return stored.type === 'generated' && 'keyPair' in stored;
 }
 
-export function scopedKey(publicKey: string, rpcId: string): string {
-    return `${publicKey}:${rpcId}`;
+export function isTypedSignerAddress(stored: StoredAddress): stored is TypedSignerStoredAddress {
+    return stored.scheme !== 'ed25519';
+}
+
+export function isEd25519Address(stored: StoredAddress): stored is Ed25519StoredAddress {
+    return stored.scheme === 'ed25519';
+}
+
+export function scopedKey(address: string, rpcId: string): string {
+    return `${address}:${rpcId}`;
 }
 
 export function openDatabase(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
         const open = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-        open.onupgradeneeded = () => {
-            if (!open.result.objectStoreNames.contains(KEYPAIR_STORE)) {
-                open.result.createObjectStore(KEYPAIR_STORE, { keyPath: 'name' });
+        open.onupgradeneeded = (event) => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains(KEYPAIR_STORE)) {
+                db.createObjectStore(KEYPAIR_STORE, { keyPath: 'name' });
             }
-            if (!open.result.objectStoreNames.contains(RPC_STORE)) {
-                open.result.createObjectStore(RPC_STORE, { keyPath: 'id' });
+            const createdAddressStore = !db.objectStoreNames.contains(ADDRESS_STORE);
+            const addressStore = createdAddressStore
+                ? db.createObjectStore(ADDRESS_STORE, { keyPath: 'name' })
+                : open.transaction!.objectStore(ADDRESS_STORE);
+            if (!db.objectStoreNames.contains(RPC_STORE)) {
+                db.createObjectStore(RPC_STORE, { keyPath: 'id' });
             }
-            if (!open.result.objectStoreNames.contains(SETTINGS_STORE)) {
-                open.result.createObjectStore(SETTINGS_STORE, { keyPath: 'key' });
+            if (!db.objectStoreNames.contains(SETTINGS_STORE)) {
+                db.createObjectStore(SETTINGS_STORE, { keyPath: 'key' });
             }
-            if (!open.result.objectStoreNames.contains(SAVED_TRANSACTIONS_STORE)) {
-                open.result.createObjectStore(SAVED_TRANSACTIONS_STORE, { keyPath: 'scope' });
+            if (!db.objectStoreNames.contains(SAVED_TRANSACTIONS_STORE)) {
+                db.createObjectStore(SAVED_TRANSACTIONS_STORE, { keyPath: 'scope' });
             }
-            if (!open.result.objectStoreNames.contains(TRANSACTION_HISTORY_STORE)) {
-                open.result.createObjectStore(TRANSACTION_HISTORY_STORE, { keyPath: 'scope' });
+            if (!db.objectStoreNames.contains(TRANSACTION_HISTORY_STORE)) {
+                db.createObjectStore(TRANSACTION_HISTORY_STORE, { keyPath: 'scope' });
+            }
+
+            if (event.oldVersion > 0 && event.oldVersion < 6 && open.transaction) {
+                const keypairStore = open.transaction.objectStore(KEYPAIR_STORE);
+                const keypairsRequest = keypairStore.getAll();
+                keypairsRequest.onsuccess = () => {
+                    const existing = keypairsRequest.result as Array<StoredKeypair | LegacyStoredKeypair>;
+                    for (const keypair of existing) {
+                        const record: Ed25519StoredAddress = {
+                            name: keypair.name,
+                            ...(keypair.label !== undefined ? { label: keypair.label } : {}),
+                            address: keypair.publicKey,
+                            scheme: 'ed25519',
+                            keypairName: keypair.name,
+                            createdAt: keypair.createdAt,
+                        };
+                        addressStore.put(record);
+                    }
+                };
             }
         };
         open.onsuccess = () => resolve(open.result);

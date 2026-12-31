@@ -6,6 +6,7 @@ import type { SolanaChain } from '@/lib/solana';
 const MAINNET_GENESIS_HASH = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const DEVNET_GENESIS_HASH = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 const TESTNET_GENESIS_HASH = '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY';
+const EDGENET_GENESIS_HASH = 'wnK3YuJPu95kQmNkCsSNZVphQBANPDxqXVrwBQndFWk';
 
 export async function requireActiveRpc(): Promise<ActiveRpc> {
     const rpc = await getActiveRpc();
@@ -31,7 +32,10 @@ export async function resolveRpcChain(url: string, kind: ActiveRpc['kind'] = 'cu
     if (genesisHash === MAINNET_GENESIS_HASH) return 'solana:mainnet';
     if (genesisHash === DEVNET_GENESIS_HASH) return 'solana:devnet';
     if (genesisHash === TESTNET_GENESIS_HASH) return 'solana:testnet';
+    if (genesisHash === EDGENET_GENESIS_HASH) return 'solana:edgenet';
     // Custom endpoints may be mainnet forks with their own genesis hash.
-    // Only the explicitly selected built-in Localnet profile defaults to localnet.
-    return kind === 'localnet' ? 'solana:localnet' : 'solana:mainnet';
+    // Built-in Localnet and Edgenet profiles retain their cluster chain across resets.
+    if (kind === 'localnet') return 'solana:localnet';
+    if (kind === 'edgenet') return 'solana:edgenet';
+    return 'solana:mainnet';
 }

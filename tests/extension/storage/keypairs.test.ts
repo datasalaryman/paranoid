@@ -108,8 +108,8 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
 
     test('flags generated, seed-phrase, and keypair-file wallets in IndexedDB and preserves legacy fallback', async () => {
         const generated = await generateKeypair();
-        const seedKeypair = Keypair.generate();
-        const fileKeypair = Keypair.generate();
+        const seedKeypair = await Keypair.generate();
+        const fileKeypair = await Keypair.generate();
 
         const fromSeed = await addKeypair(seedKeypair.secretKey, 'seed-phrase');
         expect(await getActiveSigner()).toMatchObject({ source: 'seed-phrase', addressKind: 'ed25519' });
@@ -117,7 +117,7 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
         expect(await getActiveSigner()).toMatchObject({ source: 'keypair-file', addressKind: 'ed25519' });
 
         // Also insert a pre-existing encrypted record without a `type` field.
-        const legacyImported = Keypair.generate();
+        const legacyImported = await Keypair.generate();
         const legacyMetadata = {
             name: 'Legacy Otter',
             publicKey: legacyImported.publicKey.toBase58(),
@@ -158,7 +158,7 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
         expect(rawFile?.type).toBe('keypair-file');
         expect(isGeneratedKeypair(rawFile!)).toBe(false);
 
-        await expect(addKeypair(Keypair.generate().secretKey, 'generated' as never)).rejects.toThrow(
+        await expect(addKeypair((await Keypair.generate()).secretKey, 'generated' as never)).rejects.toThrow(
             'Unsupported keypair import type'
         );
 
@@ -208,16 +208,16 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
         const messageSignature = await signMessageBytes(message, signer);
         expect(nacl.sign.detached.verify(message, messageSignature, signer.publicKey.toBytes())).toBe(true);
 
-        const recipient = Keypair.generate().publicKey;
-        const cosigner = Keypair.generate();
-        const recentBlockhash = Keypair.generate().publicKey.toBase58();
+        const recipient = (await Keypair.generate()).publicKey;
+        const cosigner = await Keypair.generate();
+        const recentBlockhash = blockhash((await Keypair.generate()).publicKey.toBase58());
 
         // Legacy transaction
         const legacy = new Transaction({ feePayer: signer.publicKey, recentBlockhash }).add(
             SystemProgram.transfer({ fromPubkey: signer.publicKey, toPubkey: recipient, lamports: 1 })
         );
         await sign(legacy, signer);
-        expect(legacy.verifySignatures()).toBe(true);
+        expect(await legacy.verifySignatures()).toBe(true);
 
         // V0 transaction
         const v0Message = new TransactionMessage({
@@ -288,7 +288,7 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
         expect(generated.name).toBeString();
         expect(generated.publicKey).toBeString();
 
-        const keypair = Keypair.generate();
+        const keypair = await Keypair.generate();
         expect((await send({ type: 'wallet:import', secretKey: Array.from(keypair.secretKey) })).__error).toContain(
             'Unsupported keypair import type'
         );
@@ -302,7 +302,7 @@ describe('keypair storage flags and Kit-generated Ed25519 signers', () => {
 
         const importedFile = await send({
             type: 'wallet:import',
-            secretKey: Array.from(Keypair.generate().secretKey),
+            secretKey: Array.from((await Keypair.generate()).secretKey),
             keypairType: 'keypair-file',
         });
         expect(importedFile).toMatchObject({ type: 'keypair-file' });

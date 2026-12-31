@@ -1,5 +1,5 @@
 import { getRpcExplorerAccountTokensUrl } from '@/extension/shared/explorer';
-import { formatBalance, truncateAddress } from '@/extension/shared/format';
+import { formatBalance, formatSignerScheme, truncateAddress } from '@/extension/shared/format';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
 import { SolanaIdentifierActions } from '@/extension/ui/components/blocks/solana-identifier-actions';
 import { TransactionNavigation } from '@/extension/ui/components/blocks/transaction-navigation';
@@ -10,6 +10,7 @@ import { errorClassName, labelClassName, panelClassName, warningClassName } from
 import { AddKeypairPage } from '@/extension/ui/pages/keypairs/add-keypair-page';
 import { AddRpcPage } from '@/extension/ui/pages/rpcs/add-rpc-page';
 import { useSavedTransactions, useWalletStatus } from '@/extension/ui/queries';
+import { getTypedSignerScheme, isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export function WalletPage() {
     const status = useWalletStatus();
@@ -21,6 +22,8 @@ export function WalletPage() {
     const active = status.data?.active;
     const activeRpc = status.data?.activeRpc;
     const explorerUrl = active ? getRpcExplorerAccountTokensUrl(active.publicKey, activeRpc) : undefined;
+    const typedScheme = active && isTypedSignerSchemeId(active.scheme) ? getTypedSignerScheme(active.scheme) : null;
+    const isGeneratedEd25519 = Boolean(active && !typedScheme && active.type === 'generated');
 
     return (
         <WalletFrame
@@ -45,6 +48,19 @@ export function WalletPage() {
                 </h1>
                 {active && <SolanaIdentifierActions value={active.publicKey} rpc={activeRpc} />}
             </div>
+            {typedScheme && (
+                <div className="my-[1em] rounded-[6px] border border-[#2f5d3e] bg-[#122017] p-[14px] text-xs leading-relaxed text-[#b9ffca]">
+                    <p className="m-0 font-semibold text-[#68f58a]">
+                        {formatSignerScheme(typedScheme.id)}
+                        {typedScheme.postQuantum ? ' Post-Quantum' : ''} Typed Signer (SIMD-0759)
+                    </p>
+                    <p className="mt-1 mb-0 text-[#b7c8ba]">
+                        Off-curve PDA address{active?.bump !== undefined ? ` (bump ${active.bump})` : ''} derived from a{' '}
+                        {active?.signerPublicKeyLength ?? typedScheme.publicKeyLength}-byte {typedScheme.label} public
+                        key. Signs v2 transactions only.
+                    </p>
+                </div>
+            )}
             {status.isError ? (
                 <p className={errorClassName}>{errorMessage(status.error)}</p>
             ) : activeRpc?.kind === 'sign-only' ? (
@@ -79,7 +95,7 @@ export function WalletPage() {
                     )}
                 </div>
             )}
-            {active?.type === 'generated' && (
+            {isGeneratedEd25519 && (
                 <div className="my-[1em] rounded-[6px] border border-[#5c4b23] bg-[#1e1a10] p-[14px] text-xs leading-relaxed text-[#e7d6a8]">
                     <p className="m-0 font-semibold text-[#ffce73]">Generated Ed25519 keypair</p>
                     <p className="mt-1 mb-0">
@@ -89,9 +105,11 @@ export function WalletPage() {
                 </div>
             )}
             <p className={warningClassName}>
-                {active?.type === 'generated'
+                {isGeneratedEd25519
                     ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
-                    : 'Keypairs and custom RPC URLs are encrypted at rest.'}
+                    : typedScheme
+                      ? `${typedScheme.label} typed signer seeds and custom RPC URLs are encrypted at rest.`
+                      : 'Keypairs and custom RPC URLs are encrypted at rest.'}
             </p>
         </WalletFrame>
     );

@@ -1,3 +1,4 @@
+import { blockhash as toBlockhash } from '@solana/kit';
 import { Connection, Transaction, VersionedTransaction } from '@solana/web3.js';
 import { requireActiveRpc, resolveRpcChain, validateRequestedChain } from '@/extension/background/rpc';
 import {
@@ -11,7 +12,7 @@ import {
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
 import type { SavedTransactionSummary } from '@/extension/shared/messages';
-import { clearSigner, type WalletSigner } from '@/extension/shared/signer';
+import { clearSigner, getSignerAddress, type WalletSigner } from '@/extension/shared/signer';
 import { getActiveKeypair } from '@/extension/storage/keypairs';
 import { getActiveRpc } from '@/extension/storage/rpcs';
 import {
@@ -29,7 +30,8 @@ import {
 export async function getActiveSavedTransactionSummaries(): Promise<SavedTransactionSummary[]> {
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
     if (!keypair || !rpc?.chain) return [];
-    const transactions = await listSavedTransactions(keypair.publicKey, rpc.id);
+    const accountAddress = keypair.address ?? keypair.publicKey;
+    const transactions = await listSavedTransactions(accountAddress, rpc.id);
     const connection = new Connection(rpc.url, 'confirmed');
     const validityByBlockhash = new Map<string, Promise<boolean>>();
     return Promise.all(
@@ -38,7 +40,7 @@ export async function getActiveSavedTransactionSummaries(): Promise<SavedTransac
             const blockhash = recentBlockhash(deserialized);
             let validity = validityByBlockhash.get(blockhash);
             if (!validity) {
-                validity = connection.isBlockhashValid(blockhash).then(({ value }) => value);
+                validity = connection.isBlockhashValid(toBlockhash(blockhash)).then(({ value }) => value);
                 validityByBlockhash.set(blockhash, validity);
             }
             return toSavedTransactionSummary(transaction, !(await validity), deserialized);
@@ -49,14 +51,15 @@ export async function getActiveSavedTransactionSummaries(): Promise<SavedTransac
 export async function getActiveSavedTransactionSummary(id: string): Promise<SavedTransactionSummary> {
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
     if (!keypair || !rpc?.chain) throw new Error('Select a keypair and RPC first');
-    const savedTransaction = (await listSavedTransactions(keypair.publicKey, rpc.id)).find(
+    const accountAddress = keypair.address ?? keypair.publicKey;
+    const savedTransaction = (await listSavedTransactions(accountAddress, rpc.id)).find(
         (transaction) => transaction.id === id
     );
     if (!savedTransaction) throw new Error('Saved transaction not found');
 
     const transaction = deserialize(savedTransaction.transaction);
     const connection = new Connection(rpc.url, 'confirmed');
-    const expiredBlockhash = !(await connection.isBlockhashValid(recentBlockhash(transaction))).value;
+    const expiredBlockhash = !(await connection.isBlockhashValid(toBlockhash(recentBlockhash(transaction)))).value;
     if (expiredBlockhash) return toSavedTransactionSummary(savedTransaction, true, transaction);
     const summary = toSavedTransactionSummary(savedTransaction, false, transaction);
     try {
@@ -72,27 +75,28 @@ export async function getActiveSavedTransactionSummary(id: string): Promise<Save
 export async function moveActiveSavedTransactionToTop(id: string): Promise<void> {
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
     if (!keypair || !rpc?.chain) throw new Error('Select a keypair and RPC first');
-    await moveSavedTransactionToTop(keypair.publicKey, rpc.id, id);
+    await moveSavedTransactionToTop(keypair.address ?? keypair.publicKey, rpc.id, id);
 }
 
 export async function setActiveSavedTransactionPinned(id: string, pinned: boolean): Promise<void> {
     if (typeof pinned !== 'boolean') throw new Error('Invalid pin state');
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
     if (!keypair || !rpc?.chain) throw new Error('Select a keypair and RPC first');
-    await setSavedTransactionPinned(keypair.publicKey, rpc.id, id, pinned);
+    await setSavedTransactionPinned(keypair.address ?? keypair.publicKey, rpc.id, id, pinned);
 }
 
 export async function removeActiveSavedTransaction(id: string): Promise<void> {
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
     if (!keypair || !rpc?.chain) throw new Error('Select a keypair and RPC first');
-    await removeSavedTransaction(keypair.publicKey, rpc.id, id);
+    await removeSavedTransaction(keypair.address ?? keypair.publicKey, rpc.id, id);
 }
 
 export async function refreshActiveSavedTransactionBlockhash(id: string): Promise<void> {
     const [keypair, rpc] = await Promise.all([getActiveKeypair(), requireActiveRpc()]);
     if (!rpc.chain) throw new Error('Blockhash refresh is unavailable in Sign Only mode');
     if (!keypair) throw new Error('Select a keypair first');
-    const transactions = await listSavedTransactions(keypair.publicKey, rpc.id);
+    const accountAddress = keypair.address ?? keypair.publicKey;
+    const transactions = await listSavedTransactions(accountAddress, rpc.id);
     const savedTransaction = transactions.find((transaction) => transaction.id === id);
     if (!savedTransaction) throw new Error('Saved transaction not found');
 
@@ -100,20 +104,21 @@ export async function refreshActiveSavedTransactionBlockhash(id: string): Promis
     const transaction = deserialize(savedTransaction.transaction);
     const { blockhash } = await connection.getLatestBlockhash('confirmed');
     replaceRecentBlockhash(transaction, blockhash);
-    await refreshSavedTransaction(keypair.publicKey, rpc.id, id, [...serialize(transaction)]);
+    await refreshSavedTransaction(accountAddress, rpc.id, id, [...(await serialize(transaction))]);
 }
 
 export async function signSavedTransaction(id: string): Promise<{ signature: string }> {
     const [storedKeypair, rpc] = await Promise.all([getActiveKeypair(), requireActiveRpc()]);
     if (!rpc.chain) throw new Error('Saved transactions are unavailable in Sign Only mode');
     if (!storedKeypair) throw new Error('Select a keypair first');
-    const savedTransaction = await claimSavedTransaction(storedKeypair.publicKey, rpc.id, id);
+    const accountAddress = storedKeypair.address ?? storedKeypair.publicKey;
+    const savedTransaction = await claimSavedTransaction(accountAddress, rpc.id, id);
 
     let keypair: WalletSigner | null = null;
     try {
         validateRequestedChain({ channel: 'paranoid:page', id, method: savedTransaction.method }, rpc.chain);
         keypair = await getKeypair();
-        if (keypair.publicKey.toBase58() !== storedKeypair.publicKey) {
+        if (getSignerAddress(keypair).toBase58() !== accountAddress) {
             throw new Error('The active keypair changed before signing');
         }
         const currentRpc = await getActiveRpc();
@@ -128,18 +133,19 @@ export async function signSavedTransaction(id: string): Promise<{ signature: str
         // Saving ends the original dapp request. The saved action owns submission,
         // including requests originally made through signTransaction/signAllTransactions.
         const connection = new Connection(rpc.url, 'confirmed');
+        const serialized = await serialize(transaction);
         const simulationTransaction =
-            'version' in transaction ? transaction : VersionedTransaction.deserialize(serialize(transaction));
+            'version' in transaction ? transaction : VersionedTransaction.deserialize(serialized);
         const simulation = await connection.simulateTransaction(simulationTransaction, {
             commitment: 'confirmed',
             sigVerify: true,
         });
         if (simulation.value.err) throw new Error(`Simulation failed: ${JSON.stringify(simulation.value.err)}`);
-        const signature = await connection.sendRawTransaction(serialize(transaction), savedTransaction.options);
-        await completeSavedTransaction(storedKeypair.publicKey, rpc.id, id);
+        const signature = await connection.sendRawTransaction(serialized, savedTransaction.options);
+        await completeSavedTransaction(accountAddress, rpc.id, id);
         return { signature };
     } catch (error) {
-        await releaseSavedTransaction(storedKeypair.publicKey, rpc.id, id).catch(() => undefined);
+        await releaseSavedTransaction(accountAddress, rpc.id, id).catch(() => undefined);
         throw error;
     } finally {
         clearSigner(keypair);

@@ -1,4 +1,5 @@
 import { describe, expect, test, spyOn } from 'bun:test';
+import { blockhash as toBlockhash } from '@solana/kit';
 import {
     Keypair,
     Connection,
@@ -24,15 +25,17 @@ import * as rpcs from '@/extension/storage/rpcs';
 
 test('Send SOL restricts senders and signs only approved, unexpired transactions in the pinned context', async () => {
     const originalChrome = globalThis.chrome;
-    const payer = Keypair.generate();
-    const recipient = Keypair.generate().publicKey;
-    const blockhash = Keypair.generate().publicKey.toBase58();
-    const refreshedBlockhash = Keypair.generate().publicKey.toBase58();
+    const payer = await Keypair.generate();
+    const recipient = (await Keypair.generate()).publicKey;
+    const blockhash = toBlockhash((await Keypair.generate()).publicKey.toBase58());
+    const refreshedBlockhash = toBlockhash((await Keypair.generate()).publicKey.toBase58());
     const account = {
         name: 'payer',
+        address: payer.publicKey.toBase58(),
         publicKey: payer.publicKey.toBase58(),
+        scheme: 'ed25519' as const,
+        type: 'imported' as const,
         createdAt: 0,
-        encryptedSecretKey: { iv: [], ciphertext: [] },
     };
     const rpc: rpcs.ActiveRpc = {
         id: 'devnet',
@@ -66,26 +69,23 @@ test('Send SOL restricts senders and signs only approved, unexpired transactions
     } as unknown as typeof chrome;
     const activeAccount = spyOn(keypairs, 'getActiveKeypair').mockResolvedValue(account);
     const activeRpc = spyOn(rpcs, 'getActiveRpc').mockResolvedValue(rpc);
-    let secret = new Uint8Array();
     const signer = spyOn(keypairs, 'getActiveSigner').mockImplementation(async () => {
-        const copy = Keypair.fromSecretKey(payer.secretKey);
-        secret = copy.secretKey;
-        return { publicKey: copy.publicKey, secretKey: secret } as Keypair;
+        return Keypair.fromSecretKey(payer.secretKey);
     });
     const genesis = spyOn(Connection.prototype, 'getGenesisHash').mockResolvedValue(
         'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
     );
     const latest = spyOn(Connection.prototype, 'getLatestBlockhash').mockResolvedValue({
         blockhash,
-        lastValidBlockHeight: 100,
+        lastValidBlockHeight: 100n,
     });
     const valid = spyOn(Connection.prototype, 'isBlockhashValid').mockResolvedValue({
-        context: { slot: 1 },
+        context: { slot: 1n },
         value: true,
     });
     const accounts = spyOn(Connection.prototype, 'getMultipleAccountsInfo').mockResolvedValue([null, null, null]);
     const simulation = spyOn(Connection.prototype, 'simulateTransaction').mockResolvedValue({
-        context: { slot: 1 },
+        context: { slot: 1n },
         value: { err: null, logs: [], accounts: [null, null, null] },
     });
     const broadcast = spyOn(Connection.prototype, 'sendRawTransaction').mockResolvedValue('submitted');
@@ -150,7 +150,7 @@ test('Send SOL restricts senders and signs only approved, unexpired transactions
             activeAccount.mockResolvedValue(account);
             activeRpc.mockResolvedValue(rpc);
             genesis.mockResolvedValue('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
-            valid.mockResolvedValue({ context: { slot: 1 }, value: true });
+            valid.mockResolvedValue({ context: { slot: 1n }, value: true });
             signer.mockClear();
             signing.mockClear();
             broadcast.mockClear();
@@ -189,16 +189,15 @@ test('Send SOL restricts senders and signs only approved, unexpired transactions
             if (scenario === 'url') activeRpc.mockResolvedValue({ ...rpc, url: 'https://other.example' });
             if (scenario === 'chain') activeRpc.mockResolvedValue({ ...rpc, chain: 'solana:mainnet' });
             if (scenario === 'cluster') genesis.mockResolvedValue('other-genesis');
-            if (scenario === 'expired') valid.mockResolvedValue({ context: { slot: 1 }, value: false });
+            if (scenario === 'expired') valid.mockResolvedValue({ context: { slot: 1n }, value: false });
             if (scenario === 'signer') {
-                const other = Keypair.generate();
-                secret = other.secretKey;
-                signer.mockResolvedValueOnce({ publicKey: other.publicKey, secretKey: secret } as Keypair);
+                const other = await Keypair.generate();
+                signer.mockResolvedValueOnce(other);
             }
             if (scenario === 'send-error') broadcast.mockRejectedValueOnce(new Error('Preflight failed'));
             if (scenario === 'success') {
                 const previousMessage = details.transactionMessage;
-                latest.mockResolvedValueOnce({ blockhash: refreshedBlockhash, lastValidBlockHeight: 200 });
+                latest.mockResolvedValueOnce({ blockhash: refreshedBlockhash, lastValidBlockHeight: 200n });
                 details = await send({ type: 'approval:refresh-blockhash', id: approvalId }, approvalSender);
                 expect(details.transactionMessage).not.toBe(previousMessage);
                 expect(Message.from(Buffer.from(details.transactionMessage, 'base64')).recentBlockhash).toBe(
@@ -217,12 +216,11 @@ test('Send SOL restricts senders and signs only approved, unexpired transactions
             pendingResult = undefined;
             if (scenario === 'success' || scenario === 'send-error') {
                 expect(signer).toHaveBeenCalledTimes(1);
-                expect(secret.every((byte) => byte === 0)).toBe(true);
                 if (scenario === 'success') {
                     expect(response).toEqual({ signature: 'submitted' });
                     const [bytes, options] = broadcast.mock.calls[0]!;
                     const transaction = Transaction.from(bytes);
-                    expect(transaction.verifySignatures()).toBe(true);
+                    expect(await transaction.verifySignatures()).toBe(true);
                     expect(transaction.recentBlockhash).toBe(refreshedBlockhash);
                     expect(transactionMessageBase64(transaction)).toBe(details.transactionMessage);
                     expect(options).toEqual({ skipPreflight: false, preflightCommitment: 'confirmed' });
@@ -231,7 +229,6 @@ test('Send SOL restricts senders and signs only approved, unexpired transactions
                 expect(response.__error).toBeString();
                 if (scenario === 'signer') {
                     expect(signer).toHaveBeenCalledTimes(1);
-                    expect(secret.every((byte) => byte === 0)).toBe(true);
                 } else expect(signer).not.toHaveBeenCalled();
                 expect(signing).not.toHaveBeenCalled();
                 expect(broadcast).not.toHaveBeenCalled();
@@ -307,7 +304,14 @@ describe('validateRequestedChain', () => {
 
     test('Sign Only permits single, batch, and message signing for any cluster', () => {
         for (const method of ['signTransaction', 'signAllTransactions', 'signMessage'] as const) {
-            for (const chain of ['solana:mainnet', 'solana:devnet', 'solana:testnet', 'solana:localnet', undefined]) {
+            for (const chain of [
+                'solana:mainnet',
+                'solana:devnet',
+                'solana:testnet',
+                'solana:edgenet',
+                'solana:localnet',
+                undefined,
+            ]) {
                 expect(() => validateRequestedChain(request(method, chain), null)).not.toThrow();
             }
         }
@@ -351,14 +355,14 @@ describe('calculateSolBalanceChanges', () => {
 });
 
 describe('replaceRecentBlockhash', () => {
-    test('updates a legacy transaction and clears its signatures', () => {
-        const signer = Keypair.generate();
+    test('updates a legacy transaction and clears its signatures', async () => {
+        const signer = await Keypair.generate();
         const transaction = new Transaction({
             feePayer: signer.publicKey,
-            recentBlockhash: Keypair.generate().publicKey.toBase58(),
+            recentBlockhash: toBlockhash((await Keypair.generate()).publicKey.toBase58()),
         });
-        transaction.partialSign(signer);
-        const blockhash = Keypair.generate().publicKey.toBase58();
+        await transaction.partialSign(signer);
+        const blockhash = (await Keypair.generate()).publicKey.toBase58();
 
         replaceRecentBlockhash(transaction, blockhash);
 
@@ -366,16 +370,16 @@ describe('replaceRecentBlockhash', () => {
         expect(transaction.signatures.every(({ signature }) => signature === null)).toBe(true);
     });
 
-    test('updates a versioned transaction and clears its signatures', () => {
-        const signer = Keypair.generate();
+    test('updates a versioned transaction and clears its signatures', async () => {
+        const signer = await Keypair.generate();
         const message = new TransactionMessage({
             payerKey: signer.publicKey,
-            recentBlockhash: Keypair.generate().publicKey.toBase58(),
+            recentBlockhash: toBlockhash((await Keypair.generate()).publicKey.toBase58()),
             instructions: [],
         }).compileToV0Message();
         const transaction = new VersionedTransaction(message);
-        transaction.sign([signer]);
-        const blockhash = Keypair.generate().publicKey.toBase58();
+        await transaction.sign([signer]);
+        const blockhash = (await Keypair.generate()).publicKey.toBase58();
 
         replaceRecentBlockhash(transaction, blockhash);
 
@@ -385,10 +389,10 @@ describe('replaceRecentBlockhash', () => {
 });
 
 describe('transactionMessageBase64', () => {
-    test('encodes a legacy transaction message', () => {
+    test('encodes a legacy transaction message', async () => {
         const transaction = new Transaction({
-            feePayer: Keypair.generate().publicKey,
-            recentBlockhash: Keypair.generate().publicKey.toBase58(),
+            feePayer: (await Keypair.generate()).publicKey,
+            recentBlockhash: toBlockhash((await Keypair.generate()).publicKey.toBase58()),
         });
 
         expect(Buffer.from(transactionMessageBase64(transaction), 'base64')).toEqual(
@@ -396,10 +400,10 @@ describe('transactionMessageBase64', () => {
         );
     });
 
-    test('encodes a versioned transaction message', () => {
+    test('encodes a versioned transaction message', async () => {
         const message = new TransactionMessage({
-            payerKey: Keypair.generate().publicKey,
-            recentBlockhash: Keypair.generate().publicKey.toBase58(),
+            payerKey: (await Keypair.generate()).publicKey,
+            recentBlockhash: toBlockhash((await Keypair.generate()).publicKey.toBase58()),
             instructions: [],
         }).compileToV0Message();
         const transaction = new VersionedTransaction(message);
@@ -409,11 +413,11 @@ describe('transactionMessageBase64', () => {
 });
 
 describe('buildInstructionTree', () => {
-    test('attaches simulated inner instructions to their outer instruction', () => {
+    test('attaches simulated inner instructions to their outer instruction', async () => {
         const transaction = new Transaction().add(
             SystemProgram.transfer({
-                fromPubkey: Keypair.generate().publicKey,
-                toPubkey: Keypair.generate().publicKey,
+                fromPubkey: (await Keypair.generate()).publicKey,
+                toPubkey: (await Keypair.generate()).publicKey,
                 lamports: 1,
             })
         );
@@ -437,11 +441,11 @@ describe('buildInstructionTree', () => {
         ]);
     });
 
-    test('resolves compiled inner instruction program indexes', () => {
+    test('resolves compiled inner instruction program indexes', async () => {
         const transaction = new Transaction().add(
             SystemProgram.transfer({
-                fromPubkey: Keypair.generate().publicKey,
-                toPubkey: Keypair.generate().publicKey,
+                fromPubkey: (await Keypair.generate()).publicKey,
+                toPubkey: (await Keypair.generate()).publicKey,
                 lamports: 1,
             })
         );

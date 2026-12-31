@@ -21,9 +21,11 @@ import {
 } from '@/extension/background/transaction-history';
 import { getWalletStatus, sendSol } from '@/extension/background/wallet';
 import { errorMessage } from '@/extension/shared/runtime-messaging';
+import { addTypedSignerAddressFromSeed, generateTypedSignerAddress } from '@/extension/storage/addresses';
 import { addKeypair, generateKeypair, removeKeypair, renameKeypair, selectKeypair } from '@/extension/storage/keypairs';
 import { addRpc, getRpc, removeRpc, selectRpc, setRpcExplorerMainnet, updateRpc } from '@/extension/storage/rpcs';
 import { getVaultStatus, refreshVaultSession, setupVault, unlockVault } from '@/extension/storage/vault';
+import { isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 type SendResponse = (response?: unknown) => void;
 
@@ -140,7 +142,56 @@ export function createMessageListener() {
                 if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
                 return replyAsync(sendResponse, async () => {
                     const { name, publicKey, type } = await generateKeypair();
-                    return { name, publicKey, type };
+                    return { name, address: publicKey, publicKey, scheme: 'ed25519', type };
+                });
+            }
+
+            case 'wallet:generate-typed-signer': {
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, async () => {
+                    if (!isTypedSignerSchemeId(message.scheme)) {
+                        throw new Error(`Unsupported typed signer scheme: ${String(message.scheme)}`);
+                    }
+                    const { name, address, scheme, bump, publicKey, type } = await generateTypedSignerAddress(
+                        message.scheme
+                    );
+                    return {
+                        name,
+                        address,
+                        publicKey: address,
+                        scheme,
+                        type,
+                        bump,
+                        signerPublicKeyLength: publicKey.length,
+                    };
+                });
+            }
+
+            case 'wallet:import-typed-signer': {
+                if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
+                return replyAsync(sendResponse, async () => {
+                    if (!isTypedSignerSchemeId(message.scheme)) {
+                        throw new Error(`Unsupported typed signer scheme: ${String(message.scheme)}`);
+                    }
+                    const seed = new Uint8Array(message.seed);
+                    try {
+                        const { name, address, scheme, bump, publicKey, type } = await addTypedSignerAddressFromSeed(
+                            message.scheme,
+                            seed,
+                            message.keypairType ?? 'seed-phrase'
+                        );
+                        return {
+                            name,
+                            address,
+                            publicKey: address,
+                            scheme,
+                            type,
+                            bump,
+                            signerPublicKeyLength: publicKey.length,
+                        };
+                    } finally {
+                        seed.fill(0);
+                    }
                 });
             }
 

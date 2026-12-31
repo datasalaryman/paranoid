@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { formatWalletType, truncateAddress } from '@/extension/shared/format';
+import { formatSignerScheme, formatWalletType, truncateAddress } from '@/extension/shared/format';
 import type { ActiveRpcSummary, RpcSummary, WalletSummary } from '@/extension/shared/messages';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 import { SolanaIdentifierActions } from '@/extension/ui/components/blocks/solana-identifier-actions';
 import { errorClassName } from '@/extension/ui/components/ui/styles';
+import { isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
 export function AccountNavigation({
     wallets,
@@ -163,6 +164,9 @@ function KeypairSelectorRow({
                     <span className="block truncate font-semibold">{wallet.label}</span>
                     <div className="mt-1 flex items-center gap-2 text-[10px] tracking-[0.08em] uppercase">
                         {active && <span>Active</span>}
+                        {isTypedSignerSchemeId(wallet.scheme) && (
+                            <span className="text-[#68f58a]">{formatSignerScheme(wallet.scheme)}</span>
+                        )}
                         <span className="text-[#829486]">{formatWalletType(wallet.type)}</span>
                     </div>
                 </button>

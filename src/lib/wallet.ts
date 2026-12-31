@@ -11,9 +11,9 @@ import {
     type SolanaSignTransactionFeature,
     type SolanaSignTransactionMethod,
     type SolanaSignTransactionOutput,
+    type SolanaTransactionVersion,
 } from '@solana/wallet-standard-features';
 import type { Transaction } from '@solana/web3.js';
-import { VersionedTransaction } from '@solana/web3.js';
 import type { Wallet as WalletStandard } from '@wallet-standard/base';
 import {
     StandardConnect,
@@ -28,13 +28,20 @@ import {
     type StandardEventsNames,
     type StandardEventsOnMethod,
 } from '@wallet-standard/features';
-import bs58 from 'bs58';
 import { WalletAccount } from '@/lib/account';
 import { icon } from '@/lib/icon';
 import type { SolanaChain } from '@/lib/solana';
-import { deserializeTransaction, isSolanaChain, isVersionedTransaction, SOLANA_CHAINS } from '@/lib/solana';
+import {
+    decodeSignatureOrTransactionId,
+    deserializeTransaction,
+    isSolanaChain,
+    isVersionedTransaction,
+    SOLANA_CHAINS,
+} from '@/lib/solana';
 import { bytesEqual } from '@/lib/util';
 import type { ParanoidProvider } from '@/lib/window';
+
+const SUPPORTED_TRANSACTION_VERSIONS = ['legacy', 0, 1, 2] as unknown as readonly SolanaTransactionVersion[];
 
 export const Namespace = 'paranoid:';
 
@@ -90,12 +97,12 @@ export class Wallet implements WalletStandard {
             },
             [SolanaSignAndSendTransaction]: {
                 version: '1.0.0',
-                supportedTransactionVersions: ['legacy', 0, 1],
+                supportedTransactionVersions: SUPPORTED_TRANSACTION_VERSIONS,
                 signAndSendTransaction: this.#signAndSendTransaction,
             },
             [SolanaSignTransaction]: {
                 version: '1.0.0',
-                supportedTransactionVersions: ['legacy', 0, 1],
+                supportedTransactionVersions: SUPPORTED_TRANSACTION_VERSIONS,
                 signTransaction: this.#signTransaction,
             },
             [SolanaSignMessage]: {
@@ -193,18 +200,19 @@ export class Wallet implements WalletStandard {
             if (account !== this.#account) throw new Error('invalid account');
             if (!isSolanaChain(chain)) throw new Error('invalid chain');
 
+            const deserialized = deserializeTransaction(transaction);
             const { signature } = await this.#provider.signAndSendTransaction(
-                deserializeTransaction(transaction),
+                deserialized,
                 {
                     preflightCommitment,
-                    minContextSlot,
-                    maxRetries,
+                    ...(minContextSlot !== undefined ? { minContextSlot: BigInt(minContextSlot) } : {}),
+                    ...(maxRetries !== undefined ? { maxRetries: BigInt(maxRetries) } : {}),
                     skipPreflight,
                 },
                 chain
             );
 
-            outputs.push({ signature: bs58.decode(signature) });
+            outputs.push({ signature: decodeSignatureOrTransactionId(signature, transaction[0] === 0x82) });
         } else if (inputs.length > 1) {
             for (const input of inputs) {
                 outputs.push(...(await this.#signAndSendTransaction(input)));
@@ -229,7 +237,7 @@ export class Wallet implements WalletStandard {
             const serializedTransaction = isVersionedTransaction(signedTransaction)
                 ? signedTransaction.serialize()
                 : new Uint8Array(
-                      (signedTransaction as Transaction).serialize({
+                      await (signedTransaction as Transaction).serialize({
                           requireAllSignatures: false,
                           verifySignatures: false,
                       })
@@ -255,18 +263,20 @@ export class Wallet implements WalletStandard {
             const signedTransactions = await this.#provider.signAllTransactions(transactions, chain);
 
             outputs.push(
-                ...signedTransactions.map((signedTransaction) => {
-                    const serializedTransaction = isVersionedTransaction(signedTransaction)
-                        ? signedTransaction.serialize()
-                        : new Uint8Array(
-                              (signedTransaction as Transaction).serialize({
-                                  requireAllSignatures: false,
-                                  verifySignatures: false,
-                              })
-                          );
+                ...(await Promise.all(
+                    signedTransactions.map(async (signedTransaction) => {
+                        const serializedTransaction = isVersionedTransaction(signedTransaction)
+                            ? signedTransaction.serialize()
+                            : new Uint8Array(
+                                  await (signedTransaction as Transaction).serialize({
+                                      requireAllSignatures: false,
+                                      verifySignatures: false,
+                                  })
+                              );
 
-                    return { signedTransaction: serializedTransaction };
-                })
+                        return { signedTransaction: serializedTransaction };
+                    })
+                ))
             );
         }
 

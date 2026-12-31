@@ -38,13 +38,13 @@ test('identifier actions put accessible copy before Explorer and omit links with
         expect(markup).toContain('title="Copy address: full-address"');
         expect(markup).not.toContain('<a ');
     }
-    for (const kind of ['devnet', 'testnet', 'custom', 'localnet'] as const) {
+    for (const kind of ['devnet', 'testnet', 'edgenet', 'custom', 'localnet'] as const) {
         const rpc: ActiveRpcSummary = {
             id: kind,
             name: kind,
             kind,
             chain: kind === 'custom' ? 'solana:mainnet' : `solana:${kind}`,
-            url: 'http://localhost:8899',
+            url: kind === 'edgenet' ? 'https://edgenet.solana.com' : 'http://localhost:8899',
         };
         for (const identifierKind of ['address', 'signature'] as const) {
             const markup = renderToStaticMarkup(
@@ -53,8 +53,8 @@ test('identifier actions put accessible copy before Explorer and omit links with
             expect(markup.indexOf('<button')).toBeLessThan(markup.indexOf('<a '));
             expect(markup).toContain(`aria-label="Copy ${identifierKind}"`);
             expect(markup).toContain(`/${identifierKind === 'address' ? 'address' : 'tx'}/full-value?`);
-            expect(markup).toContain(`cluster=${kind === 'localnet' ? 'custom' : kind}`);
-            expect(markup.includes('customUrl=')).toBe(kind === 'custom' || kind === 'localnet');
+            expect(markup).toContain(`cluster=${kind === 'localnet' || kind === 'edgenet' ? 'custom' : kind}`);
+            expect(markup.includes('customUrl=')).toBe(kind === 'custom' || kind === 'localnet' || kind === 'edgenet');
             expect(markup).toContain('target="_blank" rel="noreferrer"');
         }
     }
