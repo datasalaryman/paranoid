@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApprovalDecision, ApprovalDetails } from '@/extension/shared/messages';
 import { errorMessage, sendMessage } from '@/extension/shared/runtime-messaging';
 import { ErrorView } from '@/extension/ui/components/blocks/error-view';
+import { LedgerApprovalPanel } from '@/extension/ui/components/blocks/ledger-approval-panel';
 import { TransactionInformation } from '@/extension/ui/components/blocks/transaction-information';
 import { UnruggableApprovalPanel } from '@/extension/ui/components/blocks/unruggable-approval-panel';
 import { WalletFrame } from '@/extension/ui/components/blocks/wallet-frame';
@@ -118,6 +119,15 @@ export function ApprovalPage({ id }: { id: string }) {
                     <p className={errorClassName} role="alert">
                         This hardware connection supports Ed25519 only. It cannot sign with {request.data.hardwareSigner.scheme}.
                     </p>
+                ) : request.data.hardwareSigner.kind === 'ledger' ? (
+                    <LedgerApprovalPanel
+                        hardwareSigner={request.data.hardwareSigner}
+                        disabled={decision.isPending}
+                        canRefreshBlockhash={canRefreshBlockhash}
+                        onRefreshBeforeSign={canRefreshBlockhash ? handleRefreshBeforeSign : undefined}
+                        onHardwareBusyChange={handleHardwareBusyChange}
+                        onSigned={(signatures) => decision.mutate({ value: 'approve', signatures })}
+                    />
                 ) : (
                     <UnruggableApprovalPanel
                         hardwareSigner={request.data.hardwareSigner}

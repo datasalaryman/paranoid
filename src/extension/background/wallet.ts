@@ -166,17 +166,24 @@ export async function sendSol(request: {
             `RPC: ${rpc.name}`,
         ];
         const initialMessageBase64 = transactionMessageBase64(transaction);
-        const buildHardwareRequest = (messageBase64: string): HardwareSigningRequest | undefined =>
-            account.type === 'hardware-unruggable'
-                ? {
-                      kind: 'unruggable',
-                      address: publicKey,
-                      ...(isTypedAccount ? { scheme: accountScheme } : {}),
-                      ...(account.hardware?.deviceMac !== undefined ? { deviceMac: account.hardware.deviceMac } : {}),
-                      ...(account.hardware?.transport !== undefined ? { transport: account.hardware.transport } : {}),
-                      payloads: [{ label: 'Send SOL', messageBase64 }],
-                  }
-                : undefined;
+        const buildHardwareRequest = (messageBase64: string): HardwareSigningRequest | undefined => {
+            if (account.type !== 'hardware-unruggable' && account.type !== 'hardware-ledger') {
+                return undefined;
+            }
+            const kind = account.hardware?.kind ?? (account.type === 'hardware-ledger' ? 'ledger' : 'unruggable');
+            return {
+                kind,
+                address: publicKey,
+                ...(isTypedAccount ? { scheme: accountScheme } : {}),
+                ...(account.hardware?.deviceMac !== undefined ? { deviceMac: account.hardware.deviceMac } : {}),
+                ...(account.hardware?.derivationPath !== undefined
+                    ? { derivationPath: account.hardware.derivationPath }
+                    : {}),
+                ...(account.hardware?.deviceModel !== undefined ? { deviceModel: account.hardware.deviceModel } : {}),
+                ...(account.hardware?.transport !== undefined ? { transport: account.hardware.transport } : {}),
+                payloads: [{ label: 'Send SOL', messageBase64, payloadType: 'transaction' }],
+            };
+        };
         const hardwareSigner = buildHardwareRequest(initialMessageBase64);
         const { decision, signatures } = await requestApprovalWithResult(
             {

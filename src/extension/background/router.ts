@@ -202,19 +202,26 @@ export function createMessageListener() {
             case 'wallet:add-hardware': {
                 if (!requireExtensionSender(sender, sendResponse, 'Wallet management')) return;
                 return replyAsync(sendResponse, async () => {
+                    const kind = message.kind === 'ledger' ? 'ledger' : 'unruggable';
                     const address = typeof message.address === 'string' ? message.address : '';
                     const label = typeof message.label === 'string' ? message.label : undefined;
                     const deviceMac = typeof message.deviceMac === 'string' ? message.deviceMac : undefined;
                     const boardProfile = typeof message.boardProfile === 'string' ? message.boardProfile : undefined;
+                    const derivationPath =
+                        typeof message.derivationPath === 'string' ? message.derivationPath : undefined;
+                    const deviceModel = typeof message.deviceModel === 'string' ? message.deviceModel : undefined;
                     const transport =
                         message.transport === 'usb' || message.transport === 'ble' ? message.transport : undefined;
                     const stored = await addHardwareAddress({
+                        kind,
                         address,
                         scheme: message.scheme,
                         signerPublicKey: message.signerPublicKey,
                         label,
                         deviceMac,
                         boardProfile,
+                        derivationPath,
+                        deviceModel,
                         transport,
                     });
                     return {
@@ -225,9 +232,11 @@ export function createMessageListener() {
                         scheme: stored.scheme,
                         type: stored.type,
                         hardware: {
-                            kind: 'unruggable',
+                            kind: stored.type === 'hardware-ledger' ? 'ledger' : 'unruggable',
                             ...(stored.deviceMac !== undefined ? { deviceMac: stored.deviceMac } : {}),
                             ...(stored.boardProfile !== undefined ? { boardProfile: stored.boardProfile } : {}),
+                            ...(stored.derivationPath !== undefined ? { derivationPath: stored.derivationPath } : {}),
+                            ...(stored.deviceModel !== undefined ? { deviceModel: stored.deviceModel } : {}),
                             ...(stored.transport !== undefined ? { transport: stored.transport } : {}),
                         },
                     };

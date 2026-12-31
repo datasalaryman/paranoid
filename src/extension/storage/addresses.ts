@@ -1,6 +1,13 @@
 import { createSignerFromKeyPair } from '@solana/kit';
 import { PublicKey } from '@solana/web3.js';
-import type { HardwareWalletMetadata, SignerScheme, TypedSignerSchemeId, WalletType } from '@/extension/shared/messages';
+import { DEFAULT_LEDGER_DERIVATION_PATH, normalizeDerivationPath } from '@/extension/hardware/ledger/protocol';
+import type {
+    HardwareWalletKind,
+    HardwareWalletMetadata,
+    SignerScheme,
+    TypedSignerSchemeId,
+    WalletType,
+} from '@/extension/shared/messages';
 import { signerFromSecretKey, signerFromTypedSeed, type WalletSigner } from '@/extension/shared/signer';
 import {
     ADDRESS_STORE,
@@ -142,9 +149,11 @@ function toStoredAccountFromTypedSigner(stored: TypedSignerStoredAddress): Store
 
 function hardwareMetadata(stored: HardwareStoredAddress): HardwareWalletMetadata {
     return {
-        kind: 'unruggable',
+        kind: stored.type === 'hardware-ledger' ? 'ledger' : 'unruggable',
         ...(stored.deviceMac !== undefined ? { deviceMac: stored.deviceMac } : {}),
         ...(stored.boardProfile !== undefined ? { boardProfile: stored.boardProfile } : {}),
+        ...(stored.derivationPath !== undefined ? { derivationPath: stored.derivationPath } : {}),
+        ...(stored.deviceModel !== undefined ? { deviceModel: stored.deviceModel } : {}),
         ...(stored.transport !== undefined ? { transport: stored.transport } : {}),
     };
 }
@@ -218,15 +227,20 @@ async function hardwareAddressDetails(address: PublicKey, scheme: SignerScheme, 
 }
 
 export async function addHardwareAddress(input: {
+    kind?: HardwareWalletKind;
     address: string;
     scheme?: SignerScheme;
     signerPublicKey?: number[];
     label?: string;
     deviceMac?: string;
     boardProfile?: string;
+    derivationPath?: string;
+    deviceModel?: string;
     transport?: 'usb' | 'ble';
 }): Promise<HardwareStoredAddress> {
     requireUnlockedVault();
+    const kind: HardwareWalletKind = input.kind === 'ledger' ? 'ledger' : 'unruggable';
+    const hardwareType: HardwareStoredAddress['type'] = kind === 'ledger' ? 'hardware-ledger' : 'hardware-unruggable';
     const parsedKey = new PublicKey(input.address.trim());
     const normalizedAddress = parsedKey.toBase58();
     const details = await hardwareAddressDetails(parsedKey, input.scheme ?? 'ed25519', input.signerPublicKey);
@@ -234,6 +248,12 @@ export async function addHardwareAddress(input: {
     if (trimmedLabel && trimmedLabel.length > 40) {
         throw new Error('Keypair labels must be 40 characters or fewer');
     }
+    const normalizedDerivationPath =
+        kind === 'ledger'
+            ? normalizeDerivationPath(input.derivationPath?.trim() || DEFAULT_LEDGER_DERIVATION_PATH)
+            : undefined;
+    const trimmedDeviceModel = input.deviceModel?.trim() || undefined;
+
     const database = await openDatabase();
     try {
         const transaction = database.transaction([ADDRESS_STORE, KEYPAIR_STORE, SETTINGS_STORE], 'readwrite');
@@ -247,7 +267,7 @@ export async function addHardwareAddress(input: {
 
         const existingHardware = allAddresses.find(
             (record): record is HardwareStoredAddress =>
-                isHardwareAddress(record) && record.address === normalizedAddress
+                isHardwareAddress(record) && record.address === normalizedAddress && record.type === hardwareType
         );
 
         let stored: HardwareStoredAddress;
@@ -258,6 +278,8 @@ export async function addHardwareAddress(input: {
                 ...(trimmedLabel ? { label: trimmedLabel } : {}),
                 ...(input.deviceMac ? { deviceMac: input.deviceMac } : {}),
                 ...(input.boardProfile ? { boardProfile: input.boardProfile } : {}),
+                ...(normalizedDerivationPath ? { derivationPath: normalizedDerivationPath } : {}),
+                ...(trimmedDeviceModel ? { deviceModel: trimmedDeviceModel } : {}),
                 ...(input.transport ? { transport: input.transport } : {}),
             };
             addressStore.put(stored);
@@ -268,13 +290,15 @@ export async function addHardwareAddress(input: {
             ]);
             stored = {
                 name: createAccountName(existingNames),
-                label: trimmedLabel || 'Unruggable',
+                label: trimmedLabel || (kind === 'ledger' ? 'Ledger' : 'Unruggable'),
                 address: normalizedAddress,
                 ...details,
-                type: 'hardware-unruggable',
+                type: hardwareType,
                 createdAt: Date.now(),
                 ...(input.deviceMac ? { deviceMac: input.deviceMac } : {}),
                 ...(input.boardProfile ? { boardProfile: input.boardProfile } : {}),
+                ...(normalizedDerivationPath ? { derivationPath: normalizedDerivationPath } : {}),
+                ...(trimmedDeviceModel ? { deviceModel: trimmedDeviceModel } : {}),
                 ...(input.transport ? { transport: input.transport } : {}),
             };
             addressStore.add(stored);

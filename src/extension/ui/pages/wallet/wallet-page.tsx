@@ -31,11 +31,17 @@ export function WalletPage() {
     const typedScheme = active && isTypedSignerSchemeId(active.scheme) ? getTypedSignerScheme(active.scheme) : null;
     const isGeneratedEd25519 = Boolean(active && !typedScheme && active.type === 'generated');
     const isUnruggableHardware = Boolean(active && active.type === 'hardware-unruggable');
+    const isLedgerHardware = Boolean(active && active.type === 'hardware-ledger');
 
     const openVerifyOnDevice = () => {
         if (!active) return;
         const params = new URLSearchParams({ mode: 'verify', address: active.publicKey });
-        if (active.hardware?.deviceMac) params.set('deviceMac', active.hardware.deviceMac);
+        if (isLedgerHardware) {
+            params.set('device', 'ledger');
+            if (active.hardware?.derivationPath) params.set('derivationPath', active.hardware.derivationPath);
+        } else if (active.hardware?.deviceMac) {
+            params.set('deviceMac', active.hardware.deviceMac);
+        }
         const url = chrome.runtime.getURL(`hardware.html?${params.toString()}`);
         if (chrome.tabs?.create) {
             void chrome.tabs.create({ url, active: true });
@@ -89,6 +95,25 @@ export function WalletPage() {
                         onClick={openVerifyOnDevice}
                     >
                         Verify address on device (QR)
+                    </button>
+                </div>
+            )}
+            {isLedgerHardware && (
+                <div className="my-[1em] rounded-[6px] border border-[#2f5d3e] bg-[#122017] p-[14px] text-xs leading-relaxed text-[#b9ffca]">
+                    <p className="m-0 font-semibold text-[#68f58a]">
+                        {active?.hardware?.deviceModel ?? 'Ledger'} Hardware Wallet
+                    </p>
+                    <p className="mt-1 mb-2.5 text-[#b7c8ba]">
+                        Keys stay inside your Ledger device
+                        {active?.hardware?.derivationPath ? ` • Path ${active.hardware.derivationPath}` : ''}.
+                        Transactions and messages require physical device confirmation.
+                    </p>
+                    <button
+                        className={`${secondaryButtonClassName} w-full py-2 text-xs`}
+                        type="button"
+                        onClick={openVerifyOnDevice}
+                    >
+                        Verify address on Ledger
                     </button>
                 </div>
             )}
@@ -151,11 +176,13 @@ export function WalletPage() {
             <p className={warningClassName}>
                 {isUnruggableHardware
                     ? 'Private keys remain on your Unruggable hardware wallet. Custom RPC URLs are encrypted at rest.'
-                    : isGeneratedEd25519
-                      ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
-                      : typedScheme
-                        ? `${typedScheme.label} typed signer seeds and custom RPC URLs are encrypted at rest.`
-                        : 'Keypairs and custom RPC URLs are encrypted at rest.'}
+                    : isLedgerHardware
+                      ? 'Private keys remain on your Ledger hardware wallet. Custom RPC URLs are encrypted at rest.'
+                      : isGeneratedEd25519
+                        ? 'Generated keypairs are non-extractable in this browser. Imported keypairs and custom RPC URLs are encrypted at rest.'
+                        : typedScheme
+                          ? `${typedScheme.label} typed signer seeds and custom RPC URLs are encrypted at rest.`
+                          : 'Keypairs and custom RPC URLs are encrypted at rest.'}
             </p>
         </WalletFrame>
     );

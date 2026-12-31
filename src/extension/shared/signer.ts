@@ -80,6 +80,8 @@ export function buildHardwareSigningRequest(
         address: signer.publicKey.toBase58(),
         ...(isTypedWalletSigner(signer) ? { scheme: signer.scheme } : {}),
         ...(signer.deviceMac !== undefined ? { deviceMac: signer.deviceMac } : {}),
+        ...(signer.derivationPath !== undefined ? { derivationPath: signer.derivationPath } : {}),
+        ...(signer.deviceModel !== undefined ? { deviceModel: signer.deviceModel } : {}),
         ...(signer.transport !== undefined ? { transport: signer.transport } : {}),
         payloads,
     };
