@@ -1,9 +1,17 @@
 import { blockhash, signBytes } from '@solana/kit';
 import { Connection, PublicKey, Transaction, VersionedTransaction, type ParsedInnerInstruction } from '@solana/web3.js';
 import bs58 from 'bs58';
+import { bytesToBase64 } from '@/extension/hardware/unruggable/protocol';
 import { formatSignerScheme } from '@/extension/shared/format';
 import type { InstructionTreeNode, SolBalanceChange, TransactionReview } from '@/extension/shared/messages';
-import { isGeneratedWalletSigner, isTypedWalletSigner, signMessageBytes, type WalletSigner } from '@/extension/shared/signer';
+import {
+    createExternalEd25519KitSigner,
+    isGeneratedWalletSigner,
+    isHardwareWalletSigner,
+    isTypedWalletSigner,
+    signMessageBytes,
+    type WalletSigner,
+} from '@/extension/shared/signer';
 import type { ActiveRpc } from '@/extension/storage/rpcs';
 import { deserializeTransaction } from '@/lib/solana';
 import { V1Transaction } from '@/lib/transaction-v1';
@@ -28,6 +36,14 @@ export async function serialize(transaction: Transaction | VersionedTransaction)
         : new Uint8Array(await transaction.serialize({ requireAllSignatures: false, verifySignatures: false }));
 }
 
+export function transactionMessageBytes(transaction: Transaction | VersionedTransaction): Uint8Array {
+    return transaction instanceof V2Transaction || transaction instanceof V1Transaction
+        ? transaction.messageBytes
+        : 'version' in transaction
+          ? transaction.message.serialize()
+          : transaction.serializeMessage();
+}
+
 export async function sign(transaction: Transaction | VersionedTransaction, signer: WalletSigner): Promise<void> {
     if (isTypedWalletSigner(signer)) {
         if (!(transaction instanceof V2Transaction)) {
@@ -44,6 +60,15 @@ export async function sign(transaction: Transaction | VersionedTransaction, sign
                 sign: (message) => signMessageBytes(message, signer),
             }),
         ]);
+        return;
+    }
+    if (isHardwareWalletSigner(signer)) {
+        const signature = await signMessageBytes(transactionMessageBytes(transaction), signer);
+        if (transaction instanceof V2Transaction || transaction instanceof V1Transaction) {
+            await transaction.sign([createExternalEd25519KitSigner(signer.publicKey, signature)]);
+        } else {
+            transaction.addSignature(signer.publicKey, signature);
+        }
         return;
     }
     if (isGeneratedWalletSigner(signer)) {
@@ -91,15 +116,7 @@ export function replaceRecentBlockhash(transaction: Transaction | VersionedTrans
 }
 
 export function transactionMessageBase64(transaction: Transaction | VersionedTransaction): string {
-    const message =
-        transaction instanceof V2Transaction || transaction instanceof V1Transaction
-            ? transaction.messageBytes
-            : 'version' in transaction
-              ? transaction.message.serialize()
-              : transaction.serializeMessage();
-    let binary = '';
-    for (const byte of message) binary += String.fromCharCode(byte);
-    return btoa(binary);
+    return bytesToBase64(transactionMessageBytes(transaction));
 }
 
 export async function reviewTransaction(

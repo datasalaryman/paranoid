@@ -11,20 +11,44 @@ import {
 export function AddKeypairPage() {
     const navigate = useNavigate();
 
+    const openUnruggableWindow = () => {
+        const url = chrome.runtime.getURL('hardware.html?mode=connect');
+        if (chrome.tabs?.create) {
+            void chrome.tabs.create({ url, active: true });
+            window.close();
+            return;
+        }
+        if (chrome.windows?.create) {
+            void chrome.windows.create({
+                url,
+                type: 'normal',
+                width: 480,
+                height: 680,
+                focused: true,
+            });
+            window.close();
+            return;
+        }
+        void navigate({ to: '/hardware/unruggable', search: { mode: 'connect', address: undefined, deviceMac: undefined } });
+    };
+
     return (
         <WalletFrame eyebrow="PARANOID / ADD KEYPAIR">
             <BackButton fallback="/wallet" />
             <h1 className="mt-3 mb-3 text-2xl leading-[1.15] font-bold">Add Keypair</h1>
             <p className="mb-5 text-sm leading-normal text-[#b7c8ba]">
-                Generate a new Ed25519 keypair or v2 typed transaction signer in this browser, or import an existing
-                keypair.
+                Connect an Unruggable hardware wallet, generate a new Ed25519 keypair or v2 typed transaction signer in
+                this browser, or import an existing keypair.
             </p>
             <code className={`${panelClassName} block [overflow-wrap:anywhere] text-[#68f58a]`}>
                 solana-keygen new -o ./&lt;your custom filename&gt;.json
             </code>
-            <p className={warningClassName}>Use a disposable keypair that does not hold real assets.</p>
+            <p className={warningClassName}>Use a disposable keypair for hot keys that do not use hardware signing.</p>
             <div className="mt-6 grid gap-2.5">
-                <button className={buttonClassName} onClick={() => navigate({ to: '/add-keypair/generate' })}>
+                <button className={buttonClassName} onClick={openUnruggableWindow}>
+                    Connect Unruggable (Hardware)
+                </button>
+                <button className={secondaryButtonClassName} onClick={() => navigate({ to: '/add-keypair/generate' })}>
                     Generate Ed25519 keypair
                 </button>
                 <button

@@ -1,8 +1,13 @@
 import type { ApprovalDecision, ApprovalDetails } from '@/extension/shared/messages';
 
+export interface ApprovalResult {
+    decision: ApprovalDecision;
+    signatures?: string[];
+}
+
 type PendingApproval = {
     details: ApprovalDetails;
-    resolve: (decision: ApprovalDecision) => void;
+    resolve: (result: ApprovalResult) => void;
     refreshBlockhash?: () => Promise<Partial<Omit<ApprovalDetails, 'id'>>>;
     refreshInFlight?: Promise<ApprovalDetails>;
 };
@@ -17,7 +22,7 @@ export function handleApprovalWindowRemoved(windowId: number): void {
     const pending = pendingApprovals.get(id);
     if (pending) {
         pendingApprovals.delete(id);
-        pending.resolve('cancel');
+        pending.resolve({ decision: 'cancel' });
     }
 }
 
@@ -35,19 +40,27 @@ export async function requestApproval(
     details: Omit<ApprovalDetails, 'id'>,
     refreshBlockhash?: PendingApproval['refreshBlockhash']
 ): Promise<ApprovalDecision> {
+    const { decision } = await requestApprovalWithResult(details, refreshBlockhash);
+    return decision;
+}
+
+export async function requestApprovalWithResult(
+    details: Omit<ApprovalDetails, 'id'>,
+    refreshBlockhash?: PendingApproval['refreshBlockhash']
+): Promise<ApprovalResult> {
     const id = crypto.randomUUID();
-    const decision = new Promise<ApprovalDecision>((resolve) => {
+    const result = new Promise<ApprovalResult>((resolve) => {
         pendingApprovals.set(id, { details: { ...details, id }, resolve, refreshBlockhash });
     });
     const approvalWindow = await chrome.windows.create({
         url: chrome.runtime.getURL(`approval.html?id=${encodeURIComponent(id)}`),
-        type: 'popup',
-        width: 420,
-        height: 560,
+        type: details.hardwareSigner ? 'normal' : 'popup',
+        width: details.hardwareSigner ? 480 : 420,
+        height: details.hardwareSigner ? 680 : 560,
         focused: true,
     });
     if (approvalWindow.id !== undefined) approvalWindows.set(approvalWindow.id, id);
-    return decision;
+    return result;
 }
 
 export async function refreshPendingApprovalBlockhash(id: unknown): Promise<ApprovalDetails> {
@@ -71,12 +84,23 @@ export async function refreshPendingApprovalBlockhash(id: unknown): Promise<Appr
     return refresh;
 }
 
-export async function resolvePendingApproval(id: unknown, decision: ApprovalDecision): Promise<void> {
+export async function resolvePendingApproval(
+    id: unknown,
+    decision: ApprovalDecision,
+    signatures?: unknown
+): Promise<void> {
     if (typeof id !== 'string' || !id) return;
     const pending = pendingApprovals.get(id);
     if (!pending) return;
     if (pending.refreshInFlight) await pending.refreshInFlight;
     if (pendingApprovals.get(id) !== pending) return;
     pendingApprovals.delete(id);
-    pending.resolve(decision);
+    const validSignatures =
+        Array.isArray(signatures) && signatures.every((item): item is string => typeof item === 'string')
+            ? signatures
+            : undefined;
+    pending.resolve({
+        decision,
+        ...(validSignatures ? { signatures: validSignatures } : {}),
+    });
 }

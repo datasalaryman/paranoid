@@ -59,7 +59,7 @@ Sign Only mode performs no RPC requests. It can sign messages and transactions f
 
 ## Keypairs and vault
 
-Wallet origin and address type are independent. A generated, JSON-imported, or seed-phrase-imported account can use an Ed25519 public key or a typed signer address.
+Wallet origin and address type are independent. A generated, JSON-imported, seed-phrase-imported, or hardware account can use an Ed25519 public key or a typed signer address. The bundled Unruggable connection currently signs only with Ed25519.
 
 Import formats:
 

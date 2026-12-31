@@ -1,18 +1,28 @@
 import { blockhash as toBlockhash } from '@solana/kit';
 import { Connection, Transaction, VersionedTransaction } from '@solana/web3.js';
+import { requestApprovalWithResult } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain, validateRequestedChain } from '@/extension/background/rpc';
 import {
     deserialize,
     recentBlockhash,
     replaceRecentBlockhash,
+    reviewTransaction,
     serialize,
     sign,
     simulateTransactionDetails,
     transactionMessageBase64,
+    transactionMessageBytes,
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
 import type { SavedTransactionSummary } from '@/extension/shared/messages';
-import { clearSigner, getSignerAddress, type WalletSigner } from '@/extension/shared/signer';
+import {
+    attachHardwareSignatures,
+    buildHardwareSigningRequest,
+    clearSigner,
+    getSignerAddress,
+    isHardwareWalletSigner,
+    type WalletSigner,
+} from '@/extension/shared/signer';
 import { getActiveKeypair } from '@/extension/storage/keypairs';
 import { getActiveRpc } from '@/extension/storage/rpcs';
 import {
@@ -129,10 +139,56 @@ export async function signSavedTransaction(id: string): Promise<{ signature: str
         if ((await resolveRpcChain(rpc.url, rpc.kind)) !== rpc.chain) {
             throw new Error('The active RPC changed clusters after it was added');
         }
+        const connection = new Connection(rpc.url, 'confirmed');
+        if (isHardwareWalletSigner(keypair)) {
+            const hardwareKeypair = keypair;
+            const review = await reviewTransaction(transaction, rpc, connection);
+            const { decision, signatures } = await requestApprovalWithResult(
+                {
+                    origin: savedTransaction.origin,
+                    title: savedTransaction.title,
+                    lines: review.lines,
+                    transaction: true,
+                    canSaveForLater: false,
+                    canRefreshBlockhash: review.requiredSignerCount === 1,
+                    balanceChanges: review.balanceChanges,
+                    instructionTree: review.instructionTree,
+                    transactionMessage: review.transactionMessage,
+                    requiredSignerCount: review.requiredSignerCount,
+                    hardwareSigner: buildHardwareSigningRequest(hardwareKeypair, [
+                        {
+                            label: savedTransaction.title,
+                            messageBase64: review.transactionMessage,
+                            payloadType: 'transaction',
+                        },
+                    ]),
+                },
+                review.requiredSignerCount === 1
+                    ? async () => {
+                          const refreshed = deserialize([...(await serialize(transaction))]);
+                          const { blockhash } = await connection.getLatestBlockhash('confirmed');
+                          replaceRecentBlockhash(refreshed, blockhash);
+                          const refreshedReview = await reviewTransaction(refreshed, rpc, connection);
+                          replaceRecentBlockhash(transaction, blockhash);
+                          return {
+                              ...refreshedReview,
+                              hardwareSigner: buildHardwareSigningRequest(hardwareKeypair, [
+                                  {
+                                      label: savedTransaction.title,
+                                      messageBase64: refreshedReview.transactionMessage,
+                                      payloadType: 'transaction',
+                                  },
+                              ]),
+                          };
+                      }
+                    : undefined
+            );
+            if (decision !== 'approve') throw new Error('User cancelled the request');
+            keypair = await attachHardwareSignatures(hardwareKeypair, [transactionMessageBytes(transaction)], signatures);
+        }
         await sign(transaction, keypair);
         // Saving ends the original dapp request. The saved action owns submission,
         // including requests originally made through signTransaction/signAllTransactions.
-        const connection = new Connection(rpc.url, 'confirmed');
         const serialized = await serialize(transaction);
         const simulationTransaction =
             'version' in transaction ? transaction : VersionedTransaction.deserialize(serialized);

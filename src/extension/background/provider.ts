@@ -1,5 +1,5 @@
 import { Connection, Transaction, VersionedTransaction, type SendOptions } from '@solana/web3.js';
-import { requestApproval, requireApproval } from '@/extension/background/approvals';
+import { requestApprovalWithResult, requireApproval } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain, validateRequestedChain } from '@/extension/background/rpc';
 import {
     deserialize,
@@ -7,13 +7,19 @@ import {
     reviewTransaction,
     serialize,
     sign,
+    transactionMessageBytes,
 } from '@/extension/background/transactions';
 import { getKeypair } from '@/extension/background/wallet';
-import { formatSignerScheme } from '@/extension/shared/format';
+import { bytesToBase64 } from '@/extension/hardware/unruggable/protocol';
+import { formatHardwareWalletName, formatSignerScheme } from '@/extension/shared/format';
 import type { ProviderRequest, TransactionReview } from '@/extension/shared/messages';
 import {
+    attachHardwareSignatures,
+    buildHardwareSigningRequest,
     clearSigner,
+    getHardwareWalletKind,
     getSignerAddress,
+    isHardwareWalletSigner,
     isTypedWalletSigner,
     signMessageBytes,
     type WalletSigner,
@@ -36,7 +42,7 @@ export async function handleProviderRequest(
     sender: chrome.runtime.MessageSender
 ): Promise<unknown> {
     const origin = getOrigin(sender);
-    const keypair = await getKeypair();
+    let keypair = await getKeypair();
     const accountAddress = getSignerAddress(keypair).toBase58();
 
     try {
@@ -59,6 +65,9 @@ export async function handleProviderRequest(
                         ...(isTypedWalletSigner(keypair)
                             ? [`Signer scheme: ${formatSignerScheme(keypair.scheme)} (Typed Signer)`]
                             : []),
+                        ...(isHardwareWalletSigner(keypair)
+                            ? [`Signer: ${formatHardwareWalletName(getHardwareWalletKind(keypair))} hardware wallet`]
+                            : []),
                         `Network: ${rpc.chain ? `Solana ${rpc.name}` : 'Sign Only (any cluster)'}`,
                     ]);
                     await trust(origin);
@@ -72,9 +81,19 @@ export async function handleProviderRequest(
                 await requireTrusted(origin);
                 const message = new Uint8Array((request.params as { message: number[] }).message);
                 const text = new TextDecoder().decode(message);
-                await requireApproval(origin, 'Sign message?', [
-                    printable(text) ? text : `${message.length} binary bytes`,
+                const hardwareSigner = buildHardwareSigningRequest(keypair, [
+                    { label: 'Message', messageBase64: bytesToBase64(message), payloadType: 'message' },
                 ]);
+                const { decision, signatures } = await requestApprovalWithResult({
+                    origin,
+                    title: 'Sign message?',
+                    lines: [printable(text) ? text : `${message.length} binary bytes`],
+                    ...(hardwareSigner ? { hardwareSigner } : {}),
+                });
+                if (decision !== 'approve') throw new Error('User rejected the request');
+                if (isHardwareWalletSigner(keypair)) {
+                    keypair = await attachHardwareSignatures(keypair, [message], signatures);
+                }
                 return Array.from(await signMessageBytes(message, keypair));
             }
             case 'signTransaction': {
@@ -82,7 +101,7 @@ export async function handleProviderRequest(
                 const bytes = (request.params as { transaction: number[] }).transaction;
                 const transaction = deserialize(bytes);
                 assertSignerSupportsTransaction(keypair, transaction);
-                await approveOrSaveTransactionForLater(
+                keypair = await approveOrSaveTransactionForLater(
                     origin,
                     transaction,
                     'signTransaction',
@@ -116,7 +135,15 @@ export async function handleProviderRequest(
                         ? ['Save for Later keeps each transaction as a separate signing request.']
                         : []),
                 ];
-                const decision = await requestApproval(
+                const hardwareSigner = buildHardwareSigningRequest(
+                    keypair,
+                    reviews.map((review) => ({
+                        label: review.title,
+                        messageBase64: review.transactionMessage,
+                        payloadType: 'transaction',
+                    }))
+                );
+                const { decision, signatures } = await requestApprovalWithResult(
                     {
                         origin,
                         title: 'Sign multiple transactions?',
@@ -125,6 +152,7 @@ export async function handleProviderRequest(
                         canSaveForLater,
                         canRefreshBlockhash: canSaveForLater,
                         transactions: reviews,
+                        ...(hardwareSigner ? { hardwareSigner } : {}),
                     },
                     connection && canSaveForLater
                         ? async () => {
@@ -144,7 +172,19 @@ export async function handleProviderRequest(
                                   });
                               }
                               transactions.forEach((transaction) => replaceRecentBlockhash(transaction, blockhash));
-                              return { lines: approvalLines, transactions: refreshedReviews };
+                              const refreshedHardwareSigner = buildHardwareSigningRequest(
+                                  keypair,
+                                  refreshedReviews.map((review) => ({
+                                      label: review.title,
+                                      messageBase64: review.transactionMessage,
+                                      payloadType: 'transaction',
+                                  }))
+                              );
+                              return {
+                                  lines: approvalLines,
+                                  transactions: refreshedReviews,
+                                  ...(refreshedHardwareSigner ? { hardwareSigner: refreshedHardwareSigner } : {}),
+                              };
                           }
                         : undefined
                 );
@@ -172,6 +212,13 @@ export async function handleProviderRequest(
                     throw new Error('Transactions saved for later');
                 }
                 if (decision !== 'approve') throw new Error('User cancelled the request');
+                if (isHardwareWalletSigner(keypair)) {
+                    keypair = await attachHardwareSignatures(
+                        keypair,
+                        transactions.map((transaction) => transactionMessageBytes(transaction)),
+                        signatures
+                    );
+                }
                 for (const transaction of transactions) await sign(transaction, keypair);
                 return Promise.all(transactions.map(async (transaction) => Array.from(await serialize(transaction))));
             }
@@ -184,7 +231,7 @@ export async function handleProviderRequest(
                 };
                 const transaction = deserialize(bytes);
                 assertSignerSupportsTransaction(keypair, transaction);
-                await approveOrSaveTransactionForLater(
+                keypair = await approveOrSaveTransactionForLater(
                     origin,
                     transaction,
                     'signAndSendTransaction',
@@ -216,7 +263,7 @@ async function approveOrSaveTransactionForLater(
     keypair: WalletSigner,
     rpc: ActiveRpc,
     connection: Connection | null
-): Promise<void> {
+): Promise<WalletSigner> {
     const title = method === 'signTransaction' ? 'Sign transaction' : 'Sign and send transaction';
     const { lines, balanceChanges, instructionTree, transactionMessage, requiredSignerCount } = await reviewTransaction(
         transaction,
@@ -224,7 +271,10 @@ async function approveOrSaveTransactionForLater(
         connection
     );
     const canRefreshBlockhash = Boolean(connection) && requiredSignerCount === 1;
-    const decision = await requestApproval(
+    const hardwareSigner = buildHardwareSigningRequest(keypair, [
+        { label: title, messageBase64: transactionMessage, payloadType: 'transaction' },
+    ]);
+    const { decision, signatures } = await requestApprovalWithResult(
         {
             origin,
             title,
@@ -236,6 +286,7 @@ async function approveOrSaveTransactionForLater(
             instructionTree,
             transactionMessage,
             requiredSignerCount,
+            ...(hardwareSigner ? { hardwareSigner } : {}),
         },
         connection && canRefreshBlockhash
             ? async () => {
@@ -244,11 +295,22 @@ async function approveOrSaveTransactionForLater(
                   replaceRecentBlockhash(refreshed, blockhash);
                   const review = await reviewTransaction(refreshed, rpc, connection);
                   replaceRecentBlockhash(transaction, blockhash);
-                  return review;
+                  const refreshedHardwareSigner = buildHardwareSigningRequest(keypair, [
+                      { label: title, messageBase64: review.transactionMessage, payloadType: 'transaction' },
+                  ]);
+                  return {
+                      ...review,
+                      ...(refreshedHardwareSigner ? { hardwareSigner: refreshedHardwareSigner } : {}),
+                  };
               }
             : undefined
     );
-    if (decision === 'approve') return;
+    if (decision === 'approve') {
+        if (isHardwareWalletSigner(keypair)) {
+            return attachHardwareSignatures(keypair, [transactionMessageBytes(transaction)], signatures);
+        }
+        return keypair;
+    }
     if (decision === 'save-for-later') {
         if (!connection) throw new Error('Saving transactions is unavailable in Sign Only mode');
         if (requiredSignerCount > 1) {
