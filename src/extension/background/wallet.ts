@@ -1,5 +1,5 @@
 import { blockhash as toBlockhash } from '@solana/kit';
-import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { Connection, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js';
 import { requestApprovalWithResult } from '@/extension/background/approvals';
 import { requireActiveRpc, resolveRpcChain } from '@/extension/background/rpc';
 import {
@@ -29,12 +29,7 @@ import { refreshVaultSession } from '@/extension/storage/vault';
 import { V2Transaction } from '@/lib/transaction-v2';
 import { isTypedSignerSchemeId } from '@/lib/typed-signer-schemes';
 
-const DEFAULT_V2_SEND_SOL_CONFIG = {
-    computeUnitLimit: 200_000,
-    loadedAccountsDataSizeLimit: 64 * 1024,
-} as const;
-
-let sendingSol = false;
+let submitting = false;
 
 export async function getKeypair(): Promise<WalletSigner> {
     const keypair = await getActiveSigner();
@@ -98,69 +93,93 @@ export async function getWalletStatus(): Promise<WalletStatus> {
     };
 }
 
-export async function sendSol(request: {
-    recipient: unknown;
-    amount: unknown;
-    publicKey: unknown;
-    rpcId: unknown;
-    allowOffCurve?: unknown;
-}): Promise<{ signature: string }> {
-    if (sendingSol) throw new Error('A Send SOL request is already in progress');
-    sendingSol = true;
-    let signer: WalletSigner | null = null;
-    try {
-        const [account, activeRpc, knownAddresses] = await Promise.all([
-            getActiveKeypair(),
-            requireActiveRpc(),
-            listAddresses().catch(() => []),
-        ]);
-        const recipientText = typeof request.recipient === 'string' ? request.recipient.trim() : '';
-        const isKnownTypedSigner = knownAddresses.some(
-            (item) =>
-                isTypedSignerSchemeId(item.scheme) &&
-                (item.address === recipientText || item.publicKey === recipientText)
-        );
-        const allowOffCurve = Boolean(request.allowOffCurve) || isKnownTypedSigner;
-        const recipient = validateSolRecipient(request.recipient, { allowOffCurve });
-        const lamports = parseSolAmount(request.amount);
-        const accountAddress = account ? (account.address ?? account.publicKey) : null;
-        if (!account || !accountAddress || accountAddress !== request.publicKey) {
-            throw new Error('The active account changed. Review Send SOL again');
-        }
-        if (!activeRpc.chain) throw new Error('Select an RPC to send SOL');
-        if (activeRpc.id !== request.rpcId) throw new Error('The active RPC changed. Review Send SOL again');
-        const publicKey = accountAddress;
-        const accountScheme = account.scheme ?? 'ed25519';
-        const isTypedAccount = isTypedSignerSchemeId(accountScheme);
-        const rpc = { ...activeRpc };
-        if ((await resolveRpcChain(rpc.url, rpc.kind)) !== rpc.chain) {
-            throw new Error('The active RPC changed clusters');
-        }
-        const connection = new Connection(rpc.url, 'confirmed');
-        const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+export type WalletContextRequest = { publicKey: unknown; rpcId: unknown };
+
+export async function walletContext(request: WalletContextRequest) {
+    const [account, rpc] = await Promise.all([getActiveKeypair(), requireActiveRpc()]);
+    const publicKey = account?.address ?? account?.publicKey;
+    if (!account || !publicKey || publicKey !== request.publicKey) throw new Error('The active account changed');
+    if (!rpc.chain || rpc.kind === 'sign-only') throw new Error('Select an RPC to submit transactions');
+    if (rpc.id !== request.rpcId) throw new Error('The active RPC changed');
+    if ((await resolveRpcChain(rpc.url, rpc.kind)) !== rpc.chain) throw new Error('The active RPC changed clusters');
+    return {
+        account,
+        rpc,
+        publicKey,
+        payer: new PublicKey(publicKey),
+        connection: new Connection(rpc.url, 'confirmed'),
+    };
+}
+
+export async function transactionContext(request: WalletContextRequest) {
+    const context = await walletContext(request);
+    const { blockhash, lastValidBlockHeight } = await context.connection.getLatestBlockhash('confirmed');
+    const feePayer = context.payer;
+    const build = (instructions: TransactionInstruction[], loadedAccountsDataSizeLimit = 64 * 1024) =>
+        isTypedSignerSchemeId(context.account.scheme)
+            ? V2Transaction.create({
+                  feePayer,
+                  recentBlockhash: blockhash,
+                  instructions,
+                  config: { computeUnitLimit: 200_000, loadedAccountsDataSizeLimit },
+              })
+            : new Transaction({ feePayer, blockhash, lastValidBlockHeight }).add(...instructions);
+    return { ...context, build };
+}
+
+export type TransactionContext = Awaited<ReturnType<typeof transactionContext>>;
+
+export async function sendSol(
+    request: WalletContextRequest & {
+        recipient: unknown;
+        amount: unknown;
+        allowOffCurve?: unknown;
+    }
+): Promise<{ signature: string }> {
+    const knownAddresses = await listAddresses().catch(() => []);
+    const recipientText = typeof request.recipient === 'string' ? request.recipient.trim() : '';
+    const isKnownTypedSigner = knownAddresses.some(
+        (item) =>
+            isTypedSignerSchemeId(item.scheme) && (item.address === recipientText || item.publicKey === recipientText)
+    );
+    const allowOffCurve = Boolean(request.allowOffCurve) || isKnownTypedSigner;
+    const recipient = validateSolRecipient(request.recipient, { allowOffCurve });
+    const lamports = parseSolAmount(request.amount);
+    return submitWalletTransaction(request, async ({ payer, build }) => {
         const transferInstruction = SystemProgram.transfer({
-            fromPubkey: new PublicKey(publicKey),
+            fromPubkey: payer,
             toPubkey: recipient,
             lamports,
         });
-        const transaction = isTypedAccount
-            ? V2Transaction.create({
-                  feePayer: new PublicKey(publicKey),
-                  recentBlockhash: blockhash,
-                  instructions: [transferInstruction],
-                  config: DEFAULT_V2_SEND_SOL_CONFIG,
-              })
-            : new Transaction({
-                  feePayer: new PublicKey(publicKey),
-                  blockhash,
-                  lastValidBlockHeight,
-              }).add(transferInstruction);
-        // Simulation checks transfer funds and fees without obtaining a signer.
-        const details = await simulateTransactionDetails(connection, transaction);
         const amount = `${lamports / 1_000_000_000n}.${(lamports % 1_000_000_000n).toString().padStart(9, '0')}`;
+        return {
+            transaction: build([transferInstruction]),
+            title: 'Send SOL',
+            lines: [`Recipient: ${recipient.toBase58()}`, `Amount: ${amount} SOL`],
+        };
+    });
+}
+
+export async function submitWalletTransaction(
+    request: WalletContextRequest,
+    prepare: (context: TransactionContext) => Promise<{
+        transaction: Transaction | V2Transaction;
+        title: string;
+        lines: string[];
+    }>
+) {
+    if (submitting) throw new Error('A transaction is already in progress');
+    submitting = true;
+    let signer: WalletSigner | null = null;
+    try {
+        const context = await transactionContext(request);
+        const { account, rpc, publicKey, connection } = context;
+        const accountScheme = account.scheme ?? 'ed25519';
+        const isTypedAccount = isTypedSignerSchemeId(accountScheme);
+        const { transaction, title, lines } = await prepare(context);
+        const details = await simulateTransactionDetails(connection, transaction);
         const approvalLines = [
-            `Recipient: ${recipient.toBase58()}`,
-            `Amount: ${amount} SOL`,
+            ...lines,
             `Fee payer: ${publicKey}`,
             ...(isTypedAccount ? [`Version: 2 (${formatSignerScheme(accountScheme)} Typed Signer)`] : []),
             `RPC: ${rpc.name}`,
@@ -181,14 +200,14 @@ export async function sendSol(request: {
                     : {}),
                 ...(account.hardware?.deviceModel !== undefined ? { deviceModel: account.hardware.deviceModel } : {}),
                 ...(account.hardware?.transport !== undefined ? { transport: account.hardware.transport } : {}),
-                payloads: [{ label: 'Send SOL', messageBase64, payloadType: 'transaction' }],
+                payloads: [{ label: title, messageBase64, payloadType: 'transaction' }],
             };
         };
         const hardwareSigner = buildHardwareRequest(initialMessageBase64);
         const { decision, signatures } = await requestApprovalWithResult(
             {
                 origin: chrome.runtime.getURL(''),
-                title: 'Send SOL',
+                title,
                 lines: approvalLines,
                 ...details,
                 transactionMessage: initialMessageBase64,
@@ -221,7 +240,7 @@ export async function sendSol(request: {
             !(await connection.isBlockhashValid(toBlockhash(recentBlockhash(transaction)), { commitment: 'confirmed' }))
                 .value
         ) {
-            throw new Error('Send SOL transaction expired. Review and approve a new request');
+            throw new Error(`${title} transaction expired. Review and approve a new request`);
         }
         const [currentAccount, currentRpc] = await Promise.all([getActiveKeypair(), getActiveRpc()]);
         const currentAddress = currentAccount ? (currentAccount.address ?? currentAccount.publicKey) : null;
@@ -244,6 +263,6 @@ export async function sendSol(request: {
         return { signature };
     } finally {
         clearSigner(signer);
-        sendingSol = false;
+        submitting = false;
     }
 }

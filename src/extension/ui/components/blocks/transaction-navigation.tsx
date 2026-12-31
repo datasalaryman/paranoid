@@ -4,12 +4,12 @@ export function TransactionNavigation({
     active,
     savedTransactionCount,
 }: {
-    active?: 'saved-transactions' | 'history' | 'send';
+    active?: 'saved-transactions' | 'history' | 'send' | 'stake';
     savedTransactionCount: number;
 }) {
     const navigate = useNavigate();
     return (
-        <nav className="sticky bottom-0 grid grid-cols-3 divide-x divide-[#36433a] border-t border-[#36433a] bg-[#151a17]">
+        <nav className="sticky bottom-0 grid grid-cols-4 divide-x divide-[#36433a] border-t border-[#36433a] bg-[#151a17]">
             <TransactionNavButton
                 label="Send SOL"
                 value="Transfer"
@@ -17,14 +17,20 @@ export function TransactionNavigation({
                 onClick={() => navigate({ to: '/send-sol' })}
             />
             <TransactionNavButton
-                label="Saved Transactions"
+                label="Stake SOL"
+                value="Delegate"
+                active={active === 'stake'}
+                onClick={() => navigate({ to: '/stake-sol' })}
+            />
+            <TransactionNavButton
+                label="Saved"
                 value={`${savedTransactionCount} saved`}
                 active={active === 'saved-transactions'}
                 onClick={() => navigate({ to: '/saved-transactions' })}
             />
             <TransactionNavButton
-                label="Transaction History"
-                value="Recent activity"
+                label="History"
+                value="Activity"
                 active={active === 'history'}
                 onClick={() => navigate({ to: '/transaction-history' })}
             />
@@ -45,7 +51,7 @@ function TransactionNavButton({
 }) {
     return (
         <button
-            className={`min-w-0 cursor-pointer border-0 px-3 py-3.5 text-center hover:bg-[#202722] ${
+            className={`min-w-0 cursor-pointer border-0 px-1 py-3.5 text-center hover:bg-[#202722] ${
                 active ? 'bg-[#142419] text-[#b9ffca]' : 'bg-transparent text-[#e7f7e9]'
             }`}
             type="button"
